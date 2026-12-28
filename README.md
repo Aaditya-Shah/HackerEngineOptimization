@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/logo-256.png" width="128" height="128" alt="HEO logo">
+
 # HEO — HackerEngineOptimization
 
 **One fast Rust app for SEO, answer engines (AEO) and AI search (GEO).**

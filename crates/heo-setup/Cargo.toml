@@ -9,3 +9,6 @@ name = "heo-setup"
 path = "src/main.rs"
 
 [dependencies]
+
+[build-dependencies]
+embed-resource = "3"

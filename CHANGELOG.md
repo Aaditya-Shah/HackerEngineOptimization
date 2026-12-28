@@ -6,6 +6,7 @@
 - MCP Hub showed "[object Object]" instead of the Claude Desktop and OpenCode config; six time labels showed "[object HTMLTimeElement]"; Agent Hub and Compare crawls tabs could fail to draw.
 
 **New**
+- **App logo and icon** on the app window, taskbar, Start menu, installer and README.
 - **Live AI model lists.** "Refresh models" while adding a provider, and "Change" on any provider, load the provider's current models: OpenRouter (with context length and prices), OpenAI, Anthropic, Gemini, Ollama and any OpenAI-compatible server.
 - **Native Windows window** (WebView2) with an Edge app-window fallback.
 - **Windows installer** `heo-setup.exe`: installs just for you without admin rights, adds Start menu and desktop shortcuts, an entry in Settings › Apps, the `heo` command on PATH, and an uninstaller that keeps your data.

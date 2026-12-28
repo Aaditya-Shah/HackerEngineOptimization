@@ -1,0 +1,89 @@
+# Builds HEO for Windows and Linux and publishes a GitHub release with the installer and zips.
+# Run it from the Actions tab: "Build and release" > Run workflow. It only runs when you press that button.
+name: Build and release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release (must match Cargo.toml)"
+        required: true
+        default: "0.6.0"
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build heo and heo-desktop
+        run: cargo build --release -p heo
+      - name: Build the installer with both programs inside
+        shell: pwsh
+        run: |
+          $env:HEO_PAYLOAD_DIR = "$PWD\target\release"
+          cargo build --release -p heo-setup
+      - name: Package
+        shell: pwsh
+        run: |
+          $v = "${{ inputs.version }}"
+          $d = "HEO-$v-windows-x64"
+          New-Item -ItemType Directory -Force "$d/docs" | Out-Null
+          Copy-Item README.md, QUICKSTART.md, SECURITY.md, CHANGELOG.md $d
+          Copy-Item docs/API.md, docs/IMPLEMENTATION_ROADMAP.md, docs/MCP.md "$d/docs"
+          Copy-Item -Recurse examples $d
+          Copy-Item target/release/heo.exe, target/release/heo-desktop.exe, target/release/heo-setup.exe $d
+          Compress-Archive -Path $d -DestinationPath "$d.zip"
+          Copy-Item target/release/heo-setup.exe "HEO-$v-setup-windows-x64.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            HEO-*-windows-x64.zip
+            HEO-*-setup-windows-x64.exe
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        run: cargo build --release -p heo
+      - name: Package
+        run: |
+          v="${{ inputs.version }}"
+          d="HEO-$v-linux-x64"
+          mkdir -p "$d/docs"
+          cp README.md QUICKSTART.md SECURITY.md CHANGELOG.md "$d/"
+          cp docs/API.md docs/IMPLEMENTATION_ROADMAP.md docs/MCP.md "$d/docs/"
+          cp -r examples "$d/"
+          cp target/release/heo target/release/heo-desktop "$d/"
+          zip -qr "$d.zip" "$d"
+          git archive --format=zip --prefix="HEO-$v-source/" -o "HEO-$v-source.zip" HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            HEO-*-linux-x64.zip
+            HEO-*-source.zip
+
+  release:
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${{ inputs.version }}"
+          notes="docs/releases/v$v.md"
+          [ -f "$notes" ] || notes=CHANGELOG.md
+          gh release create "v$v" out/* --target "$GITHUB_SHA" --title "HEO $v" --notes-file "$notes"

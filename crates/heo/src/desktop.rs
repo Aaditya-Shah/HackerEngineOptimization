@@ -66,7 +66,7 @@ pub fn run_native(app: App) -> anyhow::Result<()> {
     let url = format!("http://127.0.0.1:{}/", addr.port());
     rt.spawn(crate::server::serve_listener(app.clone(), listener));
     let event_loop = EventLoopBuilder::new().build();
-    let window = WindowBuilder::new().with_title("HEO — HackerEngineOptimization").with_inner_size(LogicalSize::new(1440.0, 920.0)).with_min_inner_size(LogicalSize::new(900.0, 600.0)).build(&event_loop)?;
+    let window = WindowBuilder::new().with_title("HEO — HackerEngineOptimization").with_inner_size(LogicalSize::new(1440.0, 920.0)).with_min_inner_size(LogicalSize::new(900.0, 600.0)).with_window_icon(tao::window::Icon::from_rgba(include_bytes!("../../../assets/icon-64.rgba").to_vec(), 64, 64).ok()).build(&event_loop)?;
     let mut ctx = wry::WebContext::new(Some(app.data_dir.join("webview")));
     let origin = url.clone();
     let built = wry::WebViewBuilder::new_with_web_context(&mut ctx)

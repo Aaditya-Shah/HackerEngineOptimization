@@ -25,3 +25,6 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 wry = "0.53"
 tao = "0.34"
+
+[build-dependencies]
+embed-resource = "3"
