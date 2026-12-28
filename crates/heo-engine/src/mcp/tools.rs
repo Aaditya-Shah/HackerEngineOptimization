@@ -1,0 +1,170 @@
+//! HEO's MCP tool catalog. Every tool calls the same operations as the UI and CLI.
+use crate::app::App;
+use anyhow::{anyhow, bail, Result};
+use serde_json::{json, Value};
+
+pub struct Tool { pub name: &'static str, pub title: &'static str, pub description: &'static str, pub read_only: bool, pub destructive: bool, pub schema: fn() -> Value }
+
+fn obj(props: Value, req: &[&str]) -> Value { json!({"type":"object","properties": props, "required": req, "additionalProperties": false}) }
+fn url_only() -> Value { obj(json!({"url":{"type":"string","description":"Page or site URL"}}), &["url"]) }
+fn site_only() -> Value { obj(json!({"site_id":{"type":"integer"}}), &["site_id"]) }
+fn crawl_only() -> Value { obj(json!({"crawl_id":{"type":"integer"}}), &["crawl_id"]) }
+fn none() -> Value { obj(json!({}), &[]) }
+
+pub static TOOLS: &[Tool] = &[
+    Tool { name: "seo_list_sites", title: "List sites", description: "List the websites tracked in HEO with their latest health score.", read_only: true, destructive: false, schema: none },
+    Tool { name: "seo_add_site", title: "Add site", description: "Add a website to HEO. Brand, competitors and aliases are used for AI visibility tracking.", read_only: false, destructive: false,
+        schema: || obj(json!({"url":{"type":"string"},"name":{"type":"string"},"brand":{"type":"string"},"competitors":{"type":"array","items":{"type":"string"}},"aliases":{"type":"array","items":{"type":"string"}}}), &["url"]) },
+    Tool { name: "seo_delete_site", title: "Delete site", description: "Delete a site and all its crawls, keywords, prompts and runs. Destructive: requires confirm=true.", read_only: false, destructive: true,
+        schema: || obj(json!({"site_id":{"type":"integer"},"confirm":{"type":"boolean","description":"Must be true"}}), &["site_id","confirm"]) },
+    Tool { name: "seo_crawl_website", title: "Crawl website", description: "Crawl a website (respects robots.txt), run the technical SEO audit and return the summary. Waits until the crawl ends; sends progress notifications when a progressToken is given.", read_only: false, destructive: false,
+        schema: || obj(json!({"url":{"type":"string"},"site_id":{"type":"integer"},"max_pages":{"type":"integer","default":200},"max_depth":{"type":"integer","default":10},"concurrency":{"type":"integer","default":8}}), &[]) },
+    Tool { name: "seo_get_findings", title: "Get audit findings", description: "Findings of a crawl (severity, URL, evidence, fix, example, how to verify). Filter by severity or code.", read_only: true, destructive: false,
+        schema: || obj(json!({"crawl_id":{"type":"integer"},"severity":{"type":"string","enum":["critical","high","medium","low","info"]},"code":{"type":"string"},"limit":{"type":"integer","default":100}}), &["crawl_id"]) },
+    Tool { name: "seo_check_broken_links", title: "Broken links", description: "Broken internal links and links to redirects found in a crawl.", read_only: true, destructive: false, schema: crawl_only },
+    Tool { name: "seo_audit_page", title: "Audit one page", description: "Fetch one URL and run the SEO, AEO and GEO checks on it, without a full crawl.", read_only: true, destructive: false, schema: url_only },
+    Tool { name: "seo_analyze_metadata", title: "Page metadata", description: "Title, description, headings, canonical, robots, hreflang, Open Graph and structured data types of a URL.", read_only: true, destructive: false, schema: url_only },
+    Tool { name: "seo_analyze_schema", title: "Validate structured data", description: "Extract and validate JSON-LD on a URL (required and recommended properties).", read_only: true, destructive: false, schema: url_only },
+    Tool { name: "seo_analyze_robots", title: "Robots and AI bots", description: "Read robots.txt and report which AI crawlers (GPTBot, OAI-SearchBot, ClaudeBot, PerplexityBot, Google-Extended...) are allowed, plus llms.txt presence.", read_only: true, destructive: false, schema: url_only },
+    Tool { name: "seo_generate_sitemap", title: "Generate XML sitemap", description: "Build an XML sitemap from the indexable pages of a finished crawl.", read_only: true, destructive: false, schema: crawl_only },
+    Tool { name: "seo_keyword_add", title: "Add keywords", description: "Add keywords to a site; HEO labels intent and question keywords. No search volumes are invented.", read_only: false, destructive: false,
+        schema: || obj(json!({"site_id":{"type":"integer"},"keywords":{"type":"array","items":{"type":"string"}},"group":{"type":"string"}}), &["site_id","keywords"]) },
+    Tool { name: "seo_keyword_cluster", title: "Cluster keywords", description: "Group a site's keywords into topic clusters.", read_only: true, destructive: false, schema: site_only },
+    Tool { name: "seo_keyword_cannibalization", title: "Keyword cannibalization", description: "Keywords targeted by more than one page (title/H1) in the latest crawl.", read_only: true, destructive: false, schema: site_only },
+    Tool { name: "aeo_audit_page", title: "AEO audit", description: "Answer Engine Optimization audit: question headings, direct answer length, FAQ/HowTo schema, readability.", read_only: true, destructive: false, schema: url_only },
+    Tool { name: "aeo_generate_faq", title: "FAQ schema from page", description: "Build FAQPage JSON-LD from the question headings and answers already on the page (nothing invented).", read_only: true, destructive: false, schema: url_only },
+    Tool { name: "geo_audit_page", title: "GEO readiness", description: "Generative Engine Optimization readiness: entity data, dates, authorship, facts, sources, AI bot access, llms.txt.", read_only: true, destructive: false, schema: url_only },
+    Tool { name: "geo_generate_prompts", title: "Suggest AI prompts", description: "Suggest prompts people may ask AI assistants in a category (template based, not saved).", read_only: true, destructive: false,
+        schema: || obj(json!({"site_id":{"type":"integer"},"category":{"type":"string"},"topics":{"type":"array","items":{"type":"string"}},"location":{"type":"string"}}), &["site_id","category"]) },
+    Tool { name: "geo_add_prompts", title: "Save prompts", description: "Save prompts to a site for AI visibility tests.", read_only: false, destructive: false,
+        schema: || obj(json!({"site_id":{"type":"integer"},"texts":{"type":"array","items":{"type":"string"}},"category":{"type":"string"}}), &["site_id","texts"]) },
+    Tool { name: "geo_run_visibility_test", title: "Run AI visibility test", description: "Ask the configured AI providers the site's prompts and record brand mentions and real citations. Calls paid APIs with the user's keys. Waits up to wait_seconds (default 120) then returns metrics so far.", read_only: false, destructive: false,
+        schema: || obj(json!({"site_id":{"type":"integer"},"provider_ids":{"type":"array","items":{"type":"integer"}},"prompt_ids":{"type":"array","items":{"type":"integer"}},"samples":{"type":"integer","default":1},"wait_seconds":{"type":"integer","default":120}}), &["site_id","provider_ids"]) },
+    Tool { name: "geo_get_visibility", title: "AI visibility results", description: "Metrics (mention rate, citation rate, share of voice, cited domains) and answers of a visibility run.", read_only: true, destructive: false,
+        schema: || obj(json!({"run_id":{"type":"integer"},"include_answers":{"type":"boolean","default":false}}), &["run_id"]) },
+    Tool { name: "geo_list_providers", title: "List AI providers", description: "AI providers configured in HEO (keys are never returned).", read_only: true, destructive: false, schema: none },
+    Tool { name: "llms_generate", title: "Generate llms.txt", description: "Generate llms.txt (and optionally llms-full.txt) from crawled pages. Returns text; publishes nothing.", read_only: true, destructive: false,
+        schema: || obj(json!({"site_id":{"type":"integer"},"crawl_id":{"type":"integer"},"full":{"type":"boolean","default":false}}), &[]) },
+    Tool { name: "llms_validate", title: "Validate llms.txt", description: "Validate an llms.txt file by URL or text against the llmstxt.org format.", read_only: true, destructive: false,
+        schema: || obj(json!({"url":{"type":"string"},"text":{"type":"string"}}), &[]) },
+    Tool { name: "content_generate_structured_data", title: "Generate JSON-LD", description: "Generate JSON-LD for Organization, LocalBusiness, WebSite, Article, BlogPosting, Product, FAQPage, HowTo, BreadcrumbList, Person, Event or SoftwareApplication.", read_only: true, destructive: false,
+        schema: || obj(json!({"type":{"type":"string"},"fields":{"type":"object"}}), &["type","fields"]) },
+    Tool { name: "report_generate", title: "Crawl report", description: "Report for a crawl in md, json or csv (html is available from the REST API).", read_only: true, destructive: false,
+        schema: || obj(json!({"crawl_id":{"type":"integer"},"format":{"type":"string","enum":["md","json","csv"],"default":"md"}}), &["crawl_id"]) },
+    Tool { name: "automation_list", title: "List automations", description: "Scheduled automations and their last status.", read_only: true, destructive: false, schema: none },
+    Tool { name: "automation_create", title: "Create automation", description: "Schedule steps (crawl, audit_report, llms, ai_access, visibility) for a site every N hours.", read_only: false, destructive: false,
+        schema: || obj(json!({"name":{"type":"string"},"site_id":{"type":"integer"},"steps":{"type":"array","items":{"type":"string","enum":["crawl","audit_report","llms","ai_access","visibility"]}},"every_hours":{"type":"integer"},"provider_ids":{"type":"array","items":{"type":"integer"}}}), &["site_id","steps","every_hours"]) },
+    Tool { name: "automation_run", title: "Run automation now", description: "Start an automation immediately.", read_only: false, destructive: false, schema: || obj(json!({"automation_id":{"type":"integer"}}), &["automation_id"]) },
+    Tool { name: "mcp_list_external_tools", title: "External MCP tools", description: "Tools of external MCP servers that the user chose to expose through HEO.", read_only: true, destructive: false, schema: none },
+];
+
+pub fn catalog() -> Value {
+    json!(TOOLS.iter().map(|t| json!({"name": t.name, "title": t.title, "description": t.description, "read_only": t.read_only, "destructive": t.destructive, "input_schema": (t.schema)()})).collect::<Vec<_>>())
+}
+
+pub fn mcp_list() -> Vec<Value> {
+    TOOLS.iter().map(|t| json!({"name": t.name, "title": t.title, "description": t.description, "inputSchema": (t.schema)(),
+        "annotations": {"title": t.title, "readOnlyHint": t.read_only, "destructiveHint": t.destructive, "openWorldHint": true}})).collect()
+}
+
+fn i(a: &Value, k: &str) -> Result<i64> { a.get(k).and_then(|v| v.as_i64()).ok_or_else(|| anyhow!("argument {k} (integer) is required")) }
+fn st<'a>(a: &'a Value, k: &str) -> Result<&'a str> { a.get(k).and_then(|v| v.as_str()).ok_or_else(|| anyhow!("argument {k} (string) is required")) }
+
+/// Validate arguments against the tool's schema (types of known properties, required keys, unknown keys).
+pub fn validate(schema: &Value, args: &Value) -> Result<()> {
+    let props = schema["properties"].as_object().cloned().unwrap_or_default();
+    let o = args.as_object().ok_or_else(|| anyhow!("arguments must be an object"))?;
+    for r in schema["required"].as_array().cloned().unwrap_or_default() { let r = r.as_str().unwrap_or(""); if !o.contains_key(r) { bail!("missing required argument {r}"); } }
+    for (k, v) in o {
+        let Some(p) = props.get(k) else { bail!("unknown argument {k}") };
+        let ok = match p["type"].as_str().unwrap_or("") { "integer" => v.is_i64() || v.is_u64(), "string" => v.is_string(), "boolean" => v.is_boolean(), "array" => v.is_array(), "object" => v.is_object(), _ => true };
+        if !ok { bail!("argument {k} must be of type {}", p["type"]); }
+        if let (Some(en), Some(s)) = (p["enum"].as_array(), v.as_str()) { if !en.iter().any(|e| e == s) { bail!("argument {k} must be one of {}", p["enum"]); } }
+    }
+    Ok(())
+}
+
+pub async fn call(app: &App, name: &str, a: &Value, progress: Option<&(dyn Fn(f64, Option<f64>, String) + Send + Sync)>) -> Result<Value> {
+    let tool = TOOLS.iter().find(|t| t.name == name).ok_or_else(|| anyhow!("unknown tool {name}"))?;
+    validate(&(tool.schema)(), a)?;
+    if !tool.read_only && !app.config.read().mcp_allow_writes { bail!("HEO settings do not allow MCP clients to run tools that change data (enable 'MCP allow writes')"); }
+    Ok(match name {
+        "seo_list_sites" => json!(app.list_sites()?),
+        "seo_add_site" => app.create_site(a)?,
+        "seo_delete_site" => { if a["confirm"] != true { bail!("refused: set confirm=true after the user approves deleting this site"); } app.delete_site(i(a, "site_id")?)? }
+        "seo_crawl_website" => {
+            let id = app.create_crawl(a)?;
+            let mut rx = app.events.subscribe();
+            let h = tokio::spawn(crate::crawl::run(app.clone(), id));
+            if let Some(p) = progress {
+                let max = a["max_pages"].as_f64().unwrap_or(500.0);
+                loop {
+                    tokio::select! {
+                        ev = rx.recv() => { if let Ok(ev) = ev { if ev["kind"] == "crawl_progress" && ev["crawl_id"] == id { p(ev["pages_done"].as_f64().unwrap_or(0.0), Some(max), format!("{} pages crawled", ev["pages_done"])); } } }
+                        _ = tokio::time::sleep(std::time::Duration::from_millis(500)) => { if h.is_finished() { break; } }
+                    }
+                }
+            }
+            let _ = h.await;
+            let c = app.get_crawl(id)?;
+            if c["status"] == "failed" { bail!("crawl failed: {}", c["error"].as_str().unwrap_or("unknown error")); }
+            let f = app.findings(id, None, None)?;
+            let top: Vec<Value> = f["items"].as_array().cloned().unwrap_or_default().into_iter().take(25).map(|x| json!({"severity": x["severity"], "code": x["code"], "title": x["title"], "url": x["url"], "evidence": x["evidence"], "fix": x["fix"]})).collect();
+            json!({"crawl": c, "summary": f["summary"], "score_note": "HEO health score, not a Google metric", "top_findings": top, "next": "Use seo_get_findings with this crawl_id for all findings."})
+        }
+        "seo_get_findings" => {
+            let mut f = app.findings(i(a, "crawl_id")?, a["severity"].as_str(), a["code"].as_str())?;
+            let lim = a["limit"].as_u64().unwrap_or(100) as usize;
+            if let Some(items) = f["items"].as_array_mut() { let n = items.len(); items.truncate(lim); f["truncated"] = json!(n > lim); }
+            f
+        }
+        "seo_check_broken_links" => {
+            let id = i(a, "crawl_id")?;
+            json!({"broken": app.findings(id, None, Some("broken_internal_link"))?["items"], "redirecting_links": app.findings(id, None, Some("internal_redirect_link"))?["items"]})
+        }
+        "seo_audit_page" => app.analyze_page(st(a, "url")?, None).await?,
+        "seo_analyze_metadata" => app.analyze_page(st(a, "url")?, None).await?["page"].clone(),
+        "seo_analyze_schema" => app.schema_validate(&json!({"url": st(a, "url")?})).await?,
+        "seo_analyze_robots" => app.ai_access(st(a, "url")?).await?,
+        "seo_generate_sitemap" => {
+            let pages = crate::crawl::load_pages(app, i(a, "crawl_id")?)?;
+            let mut x = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");
+            for p in pages.iter().filter(|p| p.indexable) { x.push_str(&format!("  <url><loc>{}</loc></url>\n", p.final_url.replace('&', "&amp;"))); }
+            x.push_str("</urlset>\n");
+            json!({"sitemap_xml": x, "urls": pages.iter().filter(|p| p.indexable).count()})
+        }
+        "seo_keyword_add" => json!(app.create_keywords(a)?),
+        "seo_keyword_cluster" => app.cluster_keywords(i(a, "site_id")?)?,
+        "seo_keyword_cannibalization" => app.cannibalization(i(a, "site_id")?)?,
+        "aeo_audit_page" => app.aeo_audit(st(a, "url")?).await?,
+        "aeo_generate_faq" => { let r = app.aeo_audit(st(a, "url")?).await?; json!({"faq_jsonld": r["faq_jsonld"], "questions_found": r["questions"].as_array().map(|x| x.len()).unwrap_or(0), "note": "Built only from Q&A already on the page."}) }
+        "geo_audit_page" => app.geo_readiness(st(a, "url")?).await?,
+        "geo_generate_prompts" => app.generate_prompts(a)?,
+        "geo_add_prompts" => json!(app.create_prompts(a)?),
+        "geo_run_visibility_test" => {
+            let r = app.start_visibility(a)?;
+            let id = r["id"].as_i64().unwrap_or(0);
+            let wait = a["wait_seconds"].as_u64().unwrap_or(120).min(600);
+            let t0 = std::time::Instant::now();
+            loop {
+                let cur = app.get_run(id, false)?;
+                if let Some(p) = progress { p(cur["done"].as_f64().unwrap_or(0.0), cur["total"].as_f64(), "answers collected".into()); }
+                if cur["status"] != "running" || t0.elapsed().as_secs() >= wait { break; }
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            }
+            let d = app.get_run(id, true)?;
+            json!({"run_id": id, "status": d["status"], "done": d["done"], "total": d["total"], "metrics": d["metrics"]})
+        }
+        "geo_get_visibility" => { let mut d = app.get_run(i(a, "run_id")?, true)?; if a["include_answers"] != true { d.as_object_mut().map(|o| o.remove("responses")); } d }
+        "geo_list_providers" => json!(app.list_providers()?),
+        "llms_generate" => app.llms_generate(a).await?,
+        "llms_validate" => app.llms_validate(a).await?,
+        "content_generate_structured_data" => app.schema_generate(a)?,
+        "report_generate" => { let (ct, name, body) = app.report(i(a, "crawl_id")?, a["format"].as_str().unwrap_or("md"))?; json!({"content_type": ct, "filename": name, "content": String::from_utf8_lossy(&body)}) }
+        "automation_list" => json!(app.list_automations()?),
+        "automation_create" => app.create_automation(a)?,
+        "automation_run" => app.run_automation_now(i(a, "automation_id")?)?,
+        "mcp_list_external_tools" => json!(crate::mcp::client::exposed_tools(app)?),
+        _ => bail!("unknown tool {name}"),
+    })
+}

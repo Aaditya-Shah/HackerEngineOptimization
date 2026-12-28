@@ -1,0 +1,130 @@
+//! One SQLite database for everything (sites, crawls, pages, findings, keywords, AI runs, MCP, automations).
+use anyhow::Result;
+use parking_lot::Mutex;
+use rusqlite::{params, Connection, OptionalExtension};
+use std::path::Path;
+use std::sync::Arc;
+
+#[derive(Clone)]
+pub struct Db { pub conn: Arc<Mutex<Connection>> }
+
+const MIGRATIONS: &[&str] = &[
+r#"
+CREATE TABLE sites (id INTEGER PRIMARY KEY, url TEXT NOT NULL, host TEXT NOT NULL, name TEXT NOT NULL, brand TEXT NOT NULL DEFAULT '',
+  competitors TEXT NOT NULL DEFAULT '[]', aliases TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL);
+CREATE TABLE crawls (id INTEGER PRIMARY KEY, site_id INTEGER REFERENCES sites(id) ON DELETE CASCADE, start_url TEXT NOT NULL, status TEXT NOT NULL,
+  pages_done INTEGER NOT NULL DEFAULT 0, queued INTEGER NOT NULL DEFAULT 0, errors INTEGER NOT NULL DEFAULT 0, score INTEGER,
+  started_at TEXT NOT NULL, finished_at TEXT, settings TEXT NOT NULL DEFAULT '{}', error TEXT);
+CREATE INDEX crawls_site ON crawls(site_id);
+CREATE TABLE pages (id INTEGER PRIMARY KEY, crawl_id INTEGER NOT NULL REFERENCES crawls(id) ON DELETE CASCADE, url TEXT NOT NULL, status INTEGER NOT NULL,
+  depth INTEGER NOT NULL, simhash INTEGER NOT NULL DEFAULT 0, data TEXT NOT NULL);
+CREATE INDEX pages_crawl ON pages(crawl_id);
+CREATE UNIQUE INDEX pages_crawl_url ON pages(crawl_id, url);
+CREATE TABLE links (crawl_id INTEGER NOT NULL REFERENCES crawls(id) ON DELETE CASCADE, from_url TEXT NOT NULL, to_url TEXT NOT NULL, nofollow INTEGER NOT NULL, internal INTEGER NOT NULL);
+CREATE INDEX links_crawl_to ON links(crawl_id, to_url);
+CREATE TABLE findings (id INTEGER PRIMARY KEY, crawl_id INTEGER NOT NULL REFERENCES crawls(id) ON DELETE CASCADE, code TEXT NOT NULL, severity TEXT NOT NULL, url TEXT NOT NULL, data TEXT NOT NULL);
+CREATE INDEX findings_crawl ON findings(crawl_id);
+CREATE TABLE keywords (id INTEGER PRIMARY KEY, site_id INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE, keyword TEXT NOT NULL, grp TEXT NOT NULL DEFAULT '',
+  intent TEXT NOT NULL, is_question INTEGER NOT NULL, volume INTEGER, difficulty REAL, source TEXT NOT NULL, UNIQUE(site_id, keyword));
+CREATE TABLE providers (id INTEGER PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, base_url TEXT NOT NULL, model TEXT NOT NULL, key_sealed TEXT,
+  web_search INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+CREATE TABLE prompts (id INTEGER PRIMARY KEY, site_id INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE, text TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'general', created_at TEXT NOT NULL);
+CREATE TABLE vis_runs (id INTEGER PRIMARY KEY, site_id INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE, status TEXT NOT NULL, total INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL, finished_at TEXT, settings TEXT NOT NULL DEFAULT '{}');
+CREATE TABLE ai_responses (id INTEGER PRIMARY KEY, run_id INTEGER NOT NULL REFERENCES vis_runs(id) ON DELETE CASCADE, prompt_id INTEGER, prompt TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
+  sample INTEGER NOT NULL, text TEXT NOT NULL DEFAULT '', error TEXT, latency_ms INTEGER NOT NULL DEFAULT 0, citations TEXT NOT NULL DEFAULT '[]', mentions TEXT NOT NULL DEFAULT '[]',
+  brand_mentioned INTEGER NOT NULL DEFAULT 0, brand_cited INTEGER NOT NULL DEFAULT 0, raw TEXT, created_at TEXT NOT NULL);
+CREATE INDEX ai_responses_run ON ai_responses(run_id);
+CREATE TABLE mcp_servers (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, transport TEXT NOT NULL, command TEXT, args TEXT NOT NULL DEFAULT '[]', url TEXT,
+  headers TEXT NOT NULL DEFAULT '{}', expose INTEGER NOT NULL DEFAULT 0, last_status TEXT, tool_count INTEGER, tools TEXT NOT NULL DEFAULT '[]');
+CREATE TABLE mcp_log (id INTEGER PRIMARY KEY, direction TEXT NOT NULL, server TEXT NOT NULL, tool TEXT NOT NULL, ok INTEGER NOT NULL, ms INTEGER NOT NULL, at TEXT NOT NULL, summary TEXT NOT NULL);
+CREATE TABLE automations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, site_id INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE, steps TEXT NOT NULL, every_hours INTEGER NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1, provider_ids TEXT NOT NULL DEFAULT '[]', next_run_at TEXT NOT NULL, last_run_at TEXT, last_status TEXT);
+CREATE TABLE automation_runs (id INTEGER PRIMARY KEY, automation_id INTEGER NOT NULL REFERENCES automations(id) ON DELETE CASCADE, status TEXT NOT NULL, started_at TEXT NOT NULL,
+  finished_at TEXT, log TEXT NOT NULL DEFAULT '[]');
+"#,
+];
+
+impl Db {
+    pub fn open(path: &Path) -> Result<Db> {
+        let conn = Connection::open(path)?;
+        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;")?;
+        let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        for (i, m) in MIGRATIONS.iter().enumerate().skip(v as usize) {
+            conn.execute_batch(&format!("BEGIN; {m}; PRAGMA user_version={}; COMMIT;", i + 1))?;
+        }
+        // crawls left "running" by a crash are marked as interrupted
+        conn.execute("UPDATE crawls SET status='failed', error='HEO stopped while this crawl was running' WHERE status IN ('running','queued')", [])?;
+        conn.execute("UPDATE vis_runs SET status='failed' WHERE status='running'", [])?;
+        Ok(Db { conn: Arc::new(Mutex::new(conn)) })
+    }
+
+    pub fn memory() -> Result<Db> {
+        let conn = Connection::open_in_memory()?;
+        conn.execute_batch("PRAGMA foreign_keys=ON;")?;
+        for m in MIGRATIONS { conn.execute_batch(m)?; }
+        Ok(Db { conn: Arc::new(Mutex::new(conn)) })
+    }
+
+    pub fn exec(&self, sql: &str, p: impl rusqlite::Params) -> Result<usize> { Ok(self.conn.lock().execute(sql, p)?) }
+
+    pub fn insert(&self, sql: &str, p: impl rusqlite::Params) -> Result<i64> {
+        let c = self.conn.lock();
+        c.execute(sql, p)?;
+        Ok(c.last_insert_rowid())
+    }
+
+    pub fn count(&self, sql: &str, p: impl rusqlite::Params) -> Result<i64> {
+        Ok(self.conn.lock().query_row(sql, p, |r| r.get(0))?)
+    }
+
+    pub fn opt_i64(&self, sql: &str, p: impl rusqlite::Params) -> Result<Option<i64>> {
+        Ok(self.conn.lock().query_row(sql, p, |r| r.get::<_, Option<i64>>(0)).optional()?.flatten())
+    }
+
+    /// Run a query and turn each row into JSON with column names as keys.
+    pub fn rows(&self, sql: &str, p: impl rusqlite::Params) -> Result<Vec<serde_json::Map<String, serde_json::Value>>> {
+        let c = self.conn.lock();
+        let mut st = c.prepare(sql)?;
+        let names: Vec<String> = st.column_names().iter().map(|s| s.to_string()).collect();
+        let mut out = Vec::new();
+        let mut rows = st.query(p)?;
+        while let Some(r) = rows.next()? {
+            let mut m = serde_json::Map::new();
+            for (i, n) in names.iter().enumerate() {
+                use rusqlite::types::ValueRef;
+                let v = match r.get_ref(i)? {
+                    ValueRef::Null => serde_json::Value::Null,
+                    ValueRef::Integer(x) => serde_json::json!(x),
+                    ValueRef::Real(x) => serde_json::json!(x),
+                    ValueRef::Text(t) => serde_json::Value::String(String::from_utf8_lossy(t).to_string()),
+                    ValueRef::Blob(_) => serde_json::Value::Null,
+                };
+                m.insert(n.clone(), v);
+            }
+            out.push(m);
+        }
+        Ok(out)
+    }
+
+    pub fn row(&self, sql: &str, p: impl rusqlite::Params) -> Result<Option<serde_json::Map<String, serde_json::Value>>> {
+        Ok(self.rows(sql, p)?.into_iter().next())
+    }
+}
+
+/// Parse JSON text columns in place (e.g. competitors '[...]' -> array).
+pub fn parse_json_cols(m: &mut serde_json::Map<String, serde_json::Value>, cols: &[&str]) {
+    for c in cols {
+        if let Some(serde_json::Value::String(s)) = m.get(*c) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(s) { m.insert((*c).to_string(), v); }
+        }
+    }
+}
+
+pub fn bool_cols(m: &mut serde_json::Map<String, serde_json::Value>, cols: &[&str]) {
+    for c in cols {
+        if let Some(v) = m.get(*c).and_then(|v| v.as_i64()) { m.insert((*c).to_string(), serde_json::Value::Bool(v != 0)); }
+    }
+}
+
+pub fn _unused() { let _ = params![]; }

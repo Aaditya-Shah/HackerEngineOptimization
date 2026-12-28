@@ -1,0 +1,8 @@
+services:
+  heo:
+    build: .
+    ports: ["127.0.0.1:7878:7878"]
+    volumes: ["heo-data:/data"]
+    restart: unless-stopped
+volumes:
+  heo-data:

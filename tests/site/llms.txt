@@ -1,0 +1,7 @@
+# Nimbus Notes
+
+> Notes for teams.
+
+## Docs
+
+- [Start](http://127.0.0.1:8765/docs/start.html): getting started

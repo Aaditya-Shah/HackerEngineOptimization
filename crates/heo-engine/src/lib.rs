@@ -1,0 +1,33 @@
+//! HEO engine: the shared core used by the CLI, the HTTP API, the desktop window and the MCP server.
+//! One database, one set of analyzers, one MCP tool catalog.
+
+pub mod config;
+pub mod db;
+pub mod net;
+pub mod html;
+pub mod robots;
+pub mod crawl;
+pub mod audit;
+pub mod aeo;
+pub mod geo;
+pub mod llms;
+pub mod schema;
+pub mod keywords;
+pub mod ai;
+pub mod visibility;
+pub mod report;
+pub mod automation;
+pub mod mcp;
+pub mod app;
+pub mod findings;
+
+pub use app::App;
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const AUTHOR: &str = "Aaditya Shah";
+pub const AUTHOR_LINKEDIN: &str = "https://www.linkedin.com/in/skillaaditya/";
+pub const AUTHOR_GITHUB: &str = "https://github.com/Aaditya-Shah";
+
+pub fn now() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}

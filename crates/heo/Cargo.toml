@@ -1,0 +1,22 @@
+[package]
+name = "heo"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyhow = "1.0.105"
+axum = "0.8.9"
+chrono = "0.4.46"
+clap = { version = "4.6.10", features = ["derive", "env"] }
+clap_complete = "4.6.12"
+futures = "0.3.34"
+heo-engine = { version = "0.1.0", path = "../heo-engine" }
+open = "5.4.5"
+parking_lot = "0.12"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.55.1", features = ["full"] }
+tower-http = { version = "0.7.1", features = ["cors"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

@@ -1,0 +1,420 @@
+//! `heo` — the HEO command line. Everything in the app is scriptable from here.
+use anyhow::{bail, Context, Result};
+use clap::{CommandFactory, Parser, Subcommand};
+use heo_engine::{app::App, crawl, mcp};
+use serde_json::{json, Value};
+use std::io::Write;
+
+#[derive(Parser)]
+#[command(name = "heo", version, about = "HEO — HackerEngineOptimization: SEO, AEO and GEO in one Rust platform", long_about = None)]
+struct Cli {
+    /// Print JSON instead of human-readable output
+    #[arg(long, global = true)]
+    json: bool,
+    /// Only print results (no progress)
+    #[arg(short, long, global = true)]
+    quiet: bool,
+    /// Data folder (default: your OS data folder /HEO, or $HEO_DATA_DIR)
+    #[arg(long, global = true, env = "HEO_DATA_DIR")]
+    data_dir: Option<std::path::PathBuf>,
+    /// Allow private/loopback targets for this command (local dev sites); not saved
+    #[arg(long = "local", global = true)]
+    local: bool,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Create the data folder, database and API token
+    Init,
+    /// Check the installation
+    Doctor,
+    /// Show the API/MCP bearer token
+    Token,
+    /// Run the REST API, web UI and MCP HTTP endpoint
+    Serve { #[arg(long, default_value = "127.0.0.1")] bind: String, #[arg(long)] port: Option<u16>, #[arg(long)] open: bool },
+    /// Open HEO in its own desktop window
+    App,
+    /// Manage sites
+    #[command(subcommand)] Site(SiteCmd),
+    /// Crawl a site and run the technical SEO audit
+    Crawl {
+        url: String,
+        #[arg(long, default_value_t = 500)] max_pages: usize,
+        #[arg(long, default_value_t = 10)] depth: usize,
+        #[arg(long, default_value_t = 8)] concurrency: usize,
+        #[arg(long, default_value_t = 0)] delay_ms: u64,
+        /// Ignore robots.txt (only for sites you own)
+        #[arg(long)] no_robots: bool,
+        /// Allow private/loopback addresses (local dev sites)
+        #[arg(long)] allow_private: bool,
+        /// Exit with code 3 if any finding is at or above this severity (CI gate)
+        #[arg(long, value_parser = ["critical", "high", "medium", "low"])] fail_on: Option<String>,
+    },
+    /// List a crawl's findings
+    Findings { crawl_id: i64, #[arg(long)] severity: Option<String>, #[arg(long)] code: Option<String> },
+    /// Export a crawl report
+    Report { crawl_id: i64, #[arg(long, default_value = "html", value_parser = ["html", "md", "json", "csv"])] format: String, #[arg(short, long)] output: Option<std::path::PathBuf> },
+    /// Audit one page (SEO + AEO + GEO) without a crawl
+    Audit { url: String, #[arg(long)] allow_private: bool },
+    /// Answer Engine Optimization
+    #[command(subcommand)] Aeo(AeoCmd),
+    /// Generative Engine Optimization and AI visibility
+    #[command(subcommand)] Geo(GeoCmd),
+    /// llms.txt tools
+    #[command(subcommand)] Llms(LlmsCmd),
+    /// Structured data (JSON-LD)
+    #[command(subcommand)] Schema(SchemaCmd),
+    /// Keywords
+    #[command(subcommand)] Keyword(KwCmd),
+    /// AI providers (OpenAI, Anthropic, Gemini, Perplexity, OpenRouter, Ollama, any OpenAI-compatible)
+    #[command(subcommand)] Provider(ProvCmd),
+    /// MCP server and client
+    #[command(subcommand)] Mcp(McpCmd),
+    /// Scheduled automations
+    #[command(subcommand)] Automation(AutoCmd),
+    /// Shell completions (bash, zsh, fish, powershell, elvish)
+    Completions { shell: clap_complete::Shell },
+}
+
+#[derive(Subcommand)]
+enum SiteCmd {
+    Add { url: String, #[arg(long)] name: Option<String>, #[arg(long)] brand: Option<String>, #[arg(long, value_delimiter = ',')] competitors: Vec<String>, #[arg(long, value_delimiter = ',')] aliases: Vec<String> },
+    List,
+    Remove { id: i64, #[arg(long)] yes: bool },
+}
+#[derive(Subcommand)]
+enum AeoCmd { /// AEO audit of a page
+    Audit { url: String } }
+#[derive(Subcommand)]
+enum GeoCmd {
+    /// GEO readiness of a page
+    Audit { url: String },
+    /// Which AI crawlers robots.txt allows, plus llms.txt presence
+    Access { url: String },
+    /// Prompt research
+    #[command(subcommand)] Prompts(PromptCmd),
+    /// AI visibility runs
+    #[command(subcommand)] Visibility(VisCmd),
+}
+#[derive(Subcommand)]
+enum PromptCmd {
+    Generate { #[arg(long)] site: i64, #[arg(long)] category: String, #[arg(long, value_delimiter = ',')] topics: Vec<String>, #[arg(long)] location: Option<String> },
+    Add { #[arg(long)] site: i64, #[arg(long, default_value = "general")] category: String, texts: Vec<String> },
+    List { #[arg(long)] site: i64 },
+}
+#[derive(Subcommand)]
+enum VisCmd {
+    Run { #[arg(long)] site: i64, #[arg(long = "provider", required = true)] providers: Vec<i64>, #[arg(long, default_value_t = 1)] samples: i64 },
+    Show { run_id: i64, #[arg(long)] answers: bool },
+}
+#[derive(Subcommand)]
+enum LlmsCmd {
+    Generate { #[arg(long)] site: Option<i64>, #[arg(long)] url: Option<String>, #[arg(long)] full: bool, #[arg(short, long)] output: Option<std::path::PathBuf> },
+    Validate { target: String },
+}
+#[derive(Subcommand)]
+enum SchemaCmd {
+    Types,
+    /// e.g. heo schema generate --type Organization --field name=Acme --field url=https://acme.test --field sameAs=https://x.com/acme
+    Generate { #[arg(long = "type")] ty: String, #[arg(long = "field")] fields: Vec<String> },
+    Validate { target: String },
+}
+#[derive(Subcommand)]
+enum KwCmd {
+    Add { #[arg(long)] site: i64, #[arg(long, default_value = "")] group: String, keywords: Vec<String> },
+    Import { #[arg(long)] site: i64, file: std::path::PathBuf },
+    List { #[arg(long)] site: i64 },
+    Cluster { #[arg(long)] site: i64 },
+    Cannibalization { #[arg(long)] site: i64 },
+}
+#[derive(Subcommand)]
+enum ProvCmd {
+    Presets,
+    Add { #[arg(long)] kind: String, #[arg(long)] name: Option<String>, #[arg(long)] model: Option<String>, #[arg(long)] base_url: Option<String>,
+          /// Name of an environment variable holding the key (safer than --key)
+          #[arg(long)] key_env: Option<String>, #[arg(long)] key: Option<String>, #[arg(long)] web_search: bool },
+    List,
+    Test { id: i64 },
+    Remove { id: i64 },
+}
+#[derive(Subcommand)]
+enum McpCmd {
+    /// Serve HEO over MCP (stdio by default; http starts the full server)
+    Serve { #[arg(long, default_value = "stdio", value_parser = ["stdio", "http"])] transport: String, #[arg(long)] port: Option<u16> },
+    /// HEO's own tool catalog
+    Tools,
+    /// Register an external MCP server: --command for stdio, --url for HTTP
+    Add { name: String, #[arg(long)] command: Option<String>, #[arg(long, allow_hyphen_values = true, num_args = 0..)] args: Vec<String>, #[arg(long)] url: Option<String>, #[arg(long = "header")] headers: Vec<String>, #[arg(long)] expose: bool },
+    List,
+    /// Connect to an external server and list its tools
+    Connect { name: String },
+    /// Call a tool on an external server
+    Call { name: String, tool: String, #[arg(long, default_value = "{}")] args: String },
+    Remove { name: String },
+    /// Show copy-paste config for Claude Desktop / OpenCode
+    Config,
+}
+#[derive(Subcommand)]
+enum AutoCmd {
+    Add { #[arg(long)] site: i64, #[arg(long)] name: Option<String>, #[arg(long, value_delimiter = ',', required = true)] steps: Vec<String>, #[arg(long, default_value_t = 24)] every_hours: i64, #[arg(long = "provider")] providers: Vec<i64> },
+    List,
+    Run { id: i64, /// Wait for it to finish
+        #[arg(long)] wait: bool },
+    Runs { id: i64 },
+    Remove { id: i64 },
+}
+
+fn out(cli: &Cli, v: &Value, human: impl FnOnce(&Value)) {
+    if cli.json { println!("{}", serde_json::to_string_pretty(v).unwrap_or_default()); } else { human(v); }
+}
+
+fn sev_icon(s: &str) -> &'static str { match s { "critical" => "‼", "high" => "▲", "medium" => "●", "low" => "○", _ => "·" } }
+
+fn print_findings(v: &Value) {
+    let s = &v["summary"];
+    println!("critical {}  high {}  medium {}  low {}  info {}", s["critical"], s["high"], s["medium"], s["low"], s["info"]);
+    for f in v["items"].as_array().cloned().unwrap_or_default() {
+        println!("{} [{}] {} — {}\n    {}", sev_icon(f["severity"].as_str().unwrap_or("")), f["severity"].as_str().unwrap_or(""), f["title"].as_str().unwrap_or(""), f["url"].as_str().unwrap_or(""), f["evidence"].as_str().unwrap_or(""));
+    }
+}
+
+fn read_target(t: &str) -> Result<(Option<String>, Option<String>)> {
+    if t.starts_with("http://") || t.starts_with("https://") { return Ok((Some(t.to_string()), None)); }
+    let p = std::path::Path::new(t);
+    if p.exists() { return Ok((None, Some(std::fs::read_to_string(p)?))); }
+    Ok((Some(t.to_string()), None))
+}
+
+#[tokio::main]
+async fn main() {
+    #[cfg(unix)]
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL); }
+    let cli = Cli::parse();
+    if let Cmd::Completions { shell } = &cli.cmd { clap_complete::generate(*shell, &mut Cli::command(), "heo", &mut std::io::stdout()); return; }
+    let code = match run(&cli).await { Ok(c) => c, Err(e) => { if cli.json { println!("{}", json!({"error": e.to_string()})); } else { eprintln!("error: {e:#}"); } 1 } };
+    std::process::exit(code);
+}
+
+async fn run(cli: &Cli) -> Result<i32> {
+    let dir = cli.data_dir.clone().unwrap_or_else(heo_engine::config::default_data_dir);
+    let app = App::open(dir.clone()).with_context(|| format!("opening data folder {}", dir.display()))?;
+    if cli.local { app.config.write().allow_private_default = true; }
+    match &cli.cmd {
+        Cmd::Completions { .. } => {}
+        Cmd::Init => out(cli, &json!({"data_dir": dir.display().to_string(), "db": dir.join("heo.db").display().to_string(), "ok": true}), |v| println!("HEO is ready.\nData folder: {}\nDatabase:    {}\nNext: heo site add https://your-site.test  or  heo app", v["data_dir"].as_str().unwrap_or(""), v["db"].as_str().unwrap_or(""))),
+        Cmd::Token => { let t = app.config.read().api_token.clone(); out(cli, &json!({"token": t}), |v| println!("{}", v["token"].as_str().unwrap_or(""))); }
+        Cmd::Doctor => {
+            let mut checks = vec![json!({"check":"data folder writable","ok": std::fs::write(dir.join(".probe"), b"ok").is_ok()})];
+            let _ = std::fs::remove_file(dir.join(".probe"));
+            checks.push(json!({"check":"database","ok": app.db.count("SELECT COUNT(*) FROM sites", []).is_ok()}));
+            let net_ok = heo_engine::net::api_client(10).get("https://www.example.com/").send().await.is_ok();
+            checks.push(json!({"check":"internet (https)","ok": net_ok}));
+            checks.push(json!({"check":"AI providers configured","ok": app.db.count("SELECT COUNT(*) FROM providers", []).unwrap_or(0) > 0, "note":"optional: needed only for AI visibility runs"}));
+            out(cli, &json!(checks), |v| for c in v.as_array().unwrap() { println!("{} {}{}", if c["ok"] == true { "✔" } else { "✘" }, c["check"].as_str().unwrap_or(""), c["note"].as_str().map(|n| format!("  ({n})")).unwrap_or_default()); });
+        }
+        Cmd::Serve { bind, port, open } => {
+            let port = port.unwrap_or(app.config.read().api_port);
+            let addr: std::net::SocketAddr = format!("{bind}:{port}").parse().context("bad --bind/--port")?;
+            if !addr.ip().is_loopback() { eprintln!("warning: listening on {addr}. Anyone who can reach this address and has the token can use HEO; put TLS (a reverse proxy) in front for remote use."); }
+            eprintln!("HEO API + UI on http://{addr}/  ·  MCP endpoint http://{addr}/mcp  ·  token: heo token");
+            if *open { let _ = open::that(format!("http://{addr}/")); }
+            heo::server::serve(app, addr).await?;
+        }
+        Cmd::App => heo::desktop::run(app).await?,
+        Cmd::Site(c) => match c {
+            SiteCmd::Add { url, name, brand, competitors, aliases } => { let v = app.create_site(&json!({"url": url, "name": name, "brand": brand, "competitors": competitors, "aliases": aliases}))?; out(cli, &v, |v| println!("Added site #{} {}", v["id"], v["url"].as_str().unwrap_or(""))); }
+            SiteCmd::List => { let v = json!(app.list_sites()?); out(cli, &v, |v| for s in v.as_array().unwrap() { println!("#{:<4} {:<40} brand: {:<20} last score: {}", s["id"], s["url"].as_str().unwrap_or(""), s["brand"].as_str().unwrap_or(""), s["last_score"]); }); }
+            SiteCmd::Remove { id, yes } => { if !yes { bail!("this deletes the site and all its data; add --yes to confirm"); } out(cli, &app.delete_site(*id)?, |_| println!("Removed site #{id}")); }
+        },
+        Cmd::Crawl { url, max_pages, depth, concurrency, delay_ms, no_robots, allow_private, fail_on } => {
+            let id = app.create_crawl(&json!({"url": url, "max_pages": max_pages, "max_depth": depth, "concurrency": concurrency, "delay_ms": delay_ms, "respect_robots": !no_robots, "allow_private": *allow_private || cli.local}))?;
+            let mut rx = app.events.subscribe();
+            let quiet = cli.quiet || cli.json;
+            let h = tokio::spawn(crawl::run(app.clone(), id));
+            if !quiet {
+                loop {
+                    tokio::select! {
+                        ev = rx.recv() => if let Ok(ev) = ev { if ev["kind"] == "crawl_progress" { eprint!("\r  crawling… {} pages done, {} queued, {} errors   ", ev["pages_done"], ev["queued"], ev["errors"]); let _ = std::io::stderr().flush(); } },
+                        _ = tokio::time::sleep(std::time::Duration::from_millis(300)) => if h.is_finished() { break },
+                    }
+                }
+                eprintln!();
+            }
+            h.await??;
+            let c = app.get_crawl(id)?;
+            let f = app.findings(id, None, None)?;
+            let v = json!({"crawl": c, "findings": f});
+            out(cli, &v, |v| {
+                println!("Crawl #{} of {} — {} · {} pages · HEO health score {}/100 (not a Google metric)", v["crawl"]["id"], v["crawl"]["start_url"].as_str().unwrap_or(""), v["crawl"]["status"].as_str().unwrap_or(""), v["crawl"]["pages_done"], v["crawl"]["score"]);
+                print_findings(&v["findings"]);
+                println!("\nReport: heo report {} --format html -o report.html", v["crawl"]["id"]);
+            });
+            if let Some(t) = fail_on {
+                let rank = heo_engine::findings::severity_rank(t);
+                if f["items"].as_array().map(|a| a.iter().any(|x| heo_engine::findings::severity_rank(x["severity"].as_str().unwrap_or("info")) <= rank)).unwrap_or(false) { return Ok(3); }
+            }
+        }
+        Cmd::Findings { crawl_id, severity, code } => out(cli, &app.findings(*crawl_id, severity.as_deref(), code.as_deref())?, print_findings),
+        Cmd::Report { crawl_id, format, output } => {
+            let (_, name, body) = app.report(*crawl_id, format)?;
+            match output { Some(p) => { std::fs::write(p, &body)?; if !cli.quiet { eprintln!("Saved {}", p.display()); } } None if format == "html" => { std::fs::write(&name, &body)?; eprintln!("Saved {name}"); } None => { std::io::stdout().write_all(&body)?; } }
+        }
+        Cmd::Audit { url, allow_private } => {
+            let v = app.analyze_page(url, Some(*allow_private || cli.local)).await?;
+            out(cli, &v, |v| {
+                println!("{} — HTTP {} in {} ms", v["url"].as_str().unwrap_or(""), v["status"], v["load_ms"]);
+                println!("SEO {}/100 · AEO {}/100 · GEO {}/100 (HEO scores)", v["seo"]["score"], v["aeo"]["score"], v["geo"]["score"]);
+                let mut all: Vec<Value> = v["seo"]["findings"].as_array().cloned().unwrap_or_default();
+                all.extend(v["aeo"]["findings"].as_array().cloned().unwrap_or_default());
+                all.extend(v["geo"]["findings"].as_array().cloned().unwrap_or_default());
+                for f in all { println!("{} [{}] {}: {}", sev_icon(f["severity"].as_str().unwrap_or("")), f["category"].as_str().unwrap_or(""), f["title"].as_str().unwrap_or(""), f["evidence"].as_str().unwrap_or("")); }
+            });
+        }
+        Cmd::Aeo(AeoCmd::Audit { url }) => out(cli, &app.aeo_audit(url).await?, |v| {
+            println!("AEO score {}/100 · {} question headings · FAQ schema: {} · readability {} ({})", v["score"], v["questions"].as_array().map(|a| a.len()).unwrap_or(0), v["has_faq_schema"], v["readability"]["flesch"], v["readability"]["grade_label"].as_str().unwrap_or(""));
+            for q in v["questions"].as_array().cloned().unwrap_or_default() { println!("  ? {}  ({} words)", q["question"].as_str().unwrap_or(""), q["answer_words"]); }
+            for f in v["findings"].as_array().cloned().unwrap_or_default() { println!("{} {}: {}", sev_icon(f["severity"].as_str().unwrap_or("")), f["title"].as_str().unwrap_or(""), f["evidence"].as_str().unwrap_or("")); }
+            if !v["faq_jsonld"].is_null() { println!("\nFAQPage JSON-LD built from the page:\n{}", serde_json::to_string_pretty(&v["faq_jsonld"]).unwrap_or_default()); }
+        }),
+        Cmd::Geo(g) => match g {
+            GeoCmd::Audit { url } => out(cli, &app.geo_readiness(url).await?, |v| {
+                println!("GEO readiness {}/100 (HEO score)", v["score"]);
+                for s in v["signals"].as_array().cloned().unwrap_or_default() { println!("  {} {:<46} {}", if s["ok"] == true { "✔" } else { "✘" }, s["name"].as_str().unwrap_or(""), s["detail"].as_str().unwrap_or("")); }
+            }),
+            GeoCmd::Access { url } => out(cli, &app.ai_access(url).await?, |v| {
+                println!("robots.txt: {} · llms.txt: {} · llms-full.txt: {}", v["robots_found"], v["llms_txt_found"], v["llms_full_found"]);
+                for b in v["bots"].as_array().cloned().unwrap_or_default() { println!("  {} {:<22} {:<12} {:<9} {}", if b["allowed"] == true { "✔" } else { "✘" }, b["bot"].as_str().unwrap_or(""), b["owner"].as_str().unwrap_or(""), b["purpose"].as_str().unwrap_or(""), b["rule"].as_str().unwrap_or("")); }
+            }),
+            GeoCmd::Prompts(p) => match p {
+                PromptCmd::Generate { site, category, topics, location } => out(cli, &app.generate_prompts(&json!({"site_id": site, "category": category, "topics": topics, "location": location}))?, |v| for s in v["suggestions"].as_array().unwrap() { println!("{}", s.as_str().unwrap_or("")); }),
+                PromptCmd::Add { site, category, texts } => { let v = json!(app.create_prompts(&json!({"site_id": site, "category": category, "texts": texts}))?); out(cli, &v, |v| println!("{} prompts saved for site #{site}", v.as_array().map(|a| a.len()).unwrap_or(0))); }
+                PromptCmd::List { site } => { let v = json!(app.list_prompts(*site)?); out(cli, &v, |v| for p in v.as_array().unwrap() { println!("#{:<4} [{}] {}", p["id"], p["category"].as_str().unwrap_or(""), p["text"].as_str().unwrap_or("")); }); }
+            },
+            GeoCmd::Visibility(vc) => match vc {
+                VisCmd::Run { site, providers, samples } => {
+                    let r = app.start_visibility(&json!({"site_id": site, "provider_ids": providers, "samples": samples}))?;
+                    let id = r["id"].as_i64().unwrap_or(0);
+                    loop {
+                        let cur = app.get_run(id, false)?;
+                        if !cli.quiet && !cli.json { eprint!("\r  asking AI providers… {}/{}   ", cur["done"], cur["total"]); }
+                        if cur["status"] != "running" { break; }
+                        tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+                    }
+                    if !cli.quiet && !cli.json { eprintln!(); }
+                    print_run(cli, &app.get_run(id, true)?, false);
+                }
+                VisCmd::Show { run_id, answers } => print_run(cli, &app.get_run(*run_id, true)?, *answers),
+            },
+        },
+        Cmd::Llms(l) => match l {
+            LlmsCmd::Generate { site, url, full, output } => {
+                let v = app.llms_generate(&json!({"site_id": site, "url": url, "full": full})).await?;
+                let txt = v["llms_txt"].as_str().unwrap_or("").to_string();
+                match output {
+                    Some(p) => { std::fs::write(p, &txt)?; if let Some(f) = v["llms_full_txt"].as_str() { std::fs::write(p.with_file_name("llms-full.txt"), f)?; } eprintln!("Saved {} ({} pages)", p.display(), v["pages_used"]); }
+                    None => if cli.json { println!("{}", serde_json::to_string_pretty(&v)?) } else { print!("{txt}") },
+                }
+            }
+            LlmsCmd::Validate { target } => {
+                let (u, t) = read_target(target)?;
+                out(cli, &app.llms_validate(&json!({"url": u, "text": t})).await?, |v| {
+                    println!("{}", if v["valid"] == true { "✔ valid llms.txt" } else { "✘ not valid" });
+                    for e in v["errors"].as_array().cloned().unwrap_or_default() { println!("  error: {}", e.as_str().unwrap_or("")); }
+                    for w in v["warnings"].as_array().cloned().unwrap_or_default() { println!("  warning: {}", w.as_str().unwrap_or("")); }
+                    for s in v["sections"].as_array().cloned().unwrap_or_default() { println!("  ## {} ({} links)", s["name"].as_str().unwrap_or(""), s["links"]); }
+                });
+            }
+        },
+        Cmd::Schema(s) => match s {
+            SchemaCmd::Types => out(cli, &app.schema_types(), |v| for t in v.as_array().unwrap() { println!("{:<20} required: {}", t["type"].as_str().unwrap_or(""), t["required"]); }),
+            SchemaCmd::Generate { ty, fields } => {
+                let mut m = serde_json::Map::new();
+                for f in fields { let (k, v) = f.split_once('=').ok_or_else(|| anyhow::anyhow!("--field must be key=value"))?; m.insert(k.to_string(), serde_json::from_str(v).unwrap_or(json!(v))); }
+                out(cli, &app.schema_generate(&json!({"type": ty, "fields": m}))?, |v| { println!("{}", v["script_tag"].as_str().unwrap_or("")); for w in v["warnings"].as_array().cloned().unwrap_or_default() { eprintln!("note: {}", w.as_str().unwrap_or("")); } });
+            }
+            SchemaCmd::Validate { target } => {
+                let (u, t) = read_target(target)?;
+                out(cli, &app.schema_validate(&json!({"url": u, "jsonld": t})).await?, |v| {
+                    let items = v["items"].as_array().cloned().unwrap_or_default();
+                    if items.is_empty() { println!("No structured data found."); }
+                    for i in items { println!("{} {}", if i["errors"].as_array().map(|e| e.is_empty()).unwrap_or(true) { "✔" } else { "✘" }, i["type"]); for e in i["errors"].as_array().cloned().unwrap_or_default() { println!("   error: {}", e.as_str().unwrap_or("")); } for w in i["warnings"].as_array().cloned().unwrap_or_default() { println!("   note: {}", w.as_str().unwrap_or("")); } }
+                });
+            }
+        },
+        Cmd::Keyword(k) => match k {
+            KwCmd::Add { site, group, keywords } => { let v = json!(app.create_keywords(&json!({"site_id": site, "keywords": keywords, "group": group}))?); out(cli, &v, |v| println!("{} keywords on site #{site}", v.as_array().map(|a| a.len()).unwrap_or(0))); }
+            KwCmd::Import { site, file } => out(cli, &app.import_keywords(&json!({"site_id": site, "csv": std::fs::read_to_string(file)?}))?, |v| println!("Imported {} keywords", v["imported"])),
+            KwCmd::List { site } => { let v = json!(app.list_keywords(*site)?); out(cli, &v, |v| for k in v.as_array().unwrap() { println!("{:<45} {:<14} {}{}", k["keyword"].as_str().unwrap_or(""), k["intent"].as_str().unwrap_or(""), if k["is_question"] == true { "question " } else { "" }, k["volume"].as_i64().map(|x| format!("vol {x}")).unwrap_or_else(|| "vol — (no data provider)".into())); }); }
+            KwCmd::Cluster { site } => out(cli, &app.cluster_keywords(*site)?, |v| for c in v["clusters"].as_array().unwrap() { println!("■ {} ({})", c["label"].as_str().unwrap_or(""), c["keywords"].as_array().map(|a| a.len()).unwrap_or(0)); for k in c["keywords"].as_array().unwrap() { println!("    {}", k.as_str().unwrap_or("")); } }),
+            KwCmd::Cannibalization { site } => out(cli, &app.cannibalization(*site)?, |v| { let a = v.as_array().cloned().unwrap_or_default(); if a.is_empty() { println!("No cannibalization found in the latest crawl."); } for c in a { println!("{}\n    {}", c["keyword"].as_str().unwrap_or(""), c["pages"].as_array().unwrap().iter().filter_map(|p| p.as_str()).collect::<Vec<_>>().join("\n    ")); } }),
+        },
+        Cmd::Provider(p) => match p {
+            ProvCmd::Presets => out(cli, &app.presets(), |v| for p in v.as_array().unwrap() { println!("{:<18} kind={:<18} model={:<26} {}", p["name"].as_str().unwrap_or(""), p["kind"].as_str().unwrap_or(""), p["default_model"].as_str().unwrap_or(""), p["base_url"].as_str().unwrap_or("")); }),
+            ProvCmd::Add { kind, name, model, base_url, key_env, key, web_search } => {
+                let k = match (key_env, key) { (Some(e), _) => Some(std::env::var(e).with_context(|| format!("environment variable {e} is not set"))?), (None, Some(k)) => Some(k.clone()), _ => None };
+                let v = app.create_provider(&json!({"kind": kind, "name": name, "model": model, "base_url": base_url, "api_key": k, "web_search": web_search}))?;
+                out(cli, &v, |v| println!("Added provider #{} {} ({}), key stored encrypted: {}", v["id"], v["name"].as_str().unwrap_or(""), v["model"].as_str().unwrap_or(""), v["has_key"]));
+            }
+            ProvCmd::List => { let v = json!(app.list_providers()?); out(cli, &v, |v| for p in v.as_array().unwrap() { println!("#{:<3} {:<20} {:<18} {:<26} key: {} web search: {}", p["id"], p["name"].as_str().unwrap_or(""), p["kind"].as_str().unwrap_or(""), p["model"].as_str().unwrap_or(""), p["has_key"], p["web_search"]); }); }
+            ProvCmd::Test { id } => out(cli, &app.test_provider(*id).await?, |v| if v["ok"] == true { println!("✔ {} ms: {}", v["latency_ms"], v["sample"].as_str().unwrap_or("")) } else { println!("✘ {}", v["error"].as_str().unwrap_or("")) }),
+            ProvCmd::Remove { id } => out(cli, &app.delete_provider(*id)?, |_| println!("Removed provider #{id}")),
+        },
+        Cmd::Mcp(m) => match m {
+            McpCmd::Serve { transport, port } => {
+                if transport == "stdio" { mcp::server::serve_stdio(app).await?; }
+                else { let port = port.unwrap_or(app.config.read().api_port); let addr: std::net::SocketAddr = format!("127.0.0.1:{port}").parse()?; eprintln!("MCP Streamable HTTP on http://{addr}/mcp (Authorization: Bearer <heo token>)"); heo::server::serve(app, addr).await?; }
+            }
+            McpCmd::Tools => out(cli, &mcp::tools::catalog(), |v| for t in v.as_array().unwrap() { println!("{:<30} {}{}", t["name"].as_str().unwrap_or(""), if t["read_only"] == true { "" } else { "[writes] " }, t["description"].as_str().unwrap_or("")); }),
+            McpCmd::Add { name, command, args, url, headers, expose } => {
+                let mut h = serde_json::Map::new();
+                for x in headers { if let Some((k, v)) = x.split_once(':') { h.insert(k.trim().into(), json!(v.trim())); } }
+                let tr = if url.is_some() { "http" } else { "stdio" };
+                out(cli, &app.create_mcp_server(&json!({"name": name, "transport": tr, "command": command, "args": args, "url": url, "headers": h, "expose": expose}))?, |v| println!("Registered MCP server #{} {} ({})", v["id"], v["name"].as_str().unwrap_or(""), v["transport"].as_str().unwrap_or("")));
+            }
+            McpCmd::List => { let v = json!(app.list_mcp_servers()?); out(cli, &v, |v| for s in v.as_array().unwrap() { println!("#{:<3} {:<20} {:<6} tools: {:<5} exposed: {:<5} {}", s["id"], s["name"].as_str().unwrap_or(""), s["transport"].as_str().unwrap_or(""), s["tool_count"], s["expose"], s["last_status"].as_str().unwrap_or("")); }); }
+            McpCmd::Connect { name } => { let id = mcp_id(&app, name)?; out(cli, &app.connect_mcp_server(id).await?, |v| { if v["ok"] != true { println!("✘ {}", v["error"].as_str().unwrap_or("")); return; } println!("✔ connected to {} (protocol {})", v["server_info"]["name"].as_str().unwrap_or(""), v["protocol_version"].as_str().unwrap_or("")); for t in v["tools"].as_array().unwrap() { println!("  {:<30} {}", t["name"].as_str().unwrap_or(""), t["description"].as_str().unwrap_or("").chars().take(90).collect::<String>()); } }); }
+            McpCmd::Call { name, tool, args } => { let id = mcp_id(&app, name)?; let a: Value = serde_json::from_str(args).context("--args must be JSON")?; let v = app.call_mcp_tool(id, tool, &a).await?; println!("{}", serde_json::to_string_pretty(&v)?); if v["ok"] != true { return Ok(1); } }
+            McpCmd::Remove { name } => { let id = mcp_id(&app, name)?; out(cli, &app.delete_mcp_server(id).await?, |_| println!("Removed {name}")); }
+            McpCmd::Config => {
+                let exe = std::env::current_exe()?.display().to_string();
+                let v = json!({"claude_desktop": {"mcpServers": {"heo": {"command": exe, "args": ["mcp", "serve"]}}}, "opencode": {"mcp": {"heo": {"type": "local", "command": [exe, "mcp", "serve"], "enabled": true}}}, "http": {"url": format!("http://127.0.0.1:{}/mcp", app.config.read().api_port), "header": "Authorization: Bearer <heo token>"}});
+                println!("{}", serde_json::to_string_pretty(&v)?);
+            }
+        },
+        Cmd::Automation(a) => match a {
+            AutoCmd::Add { site, name, steps, every_hours, providers } => out(cli, &app.create_automation(&json!({"site_id": site, "name": name, "steps": steps, "every_hours": every_hours, "provider_ids": providers}))?, |v| println!("Automation #{} created; next run {} (runs while `heo serve` or `heo app` is open)", v["id"], v["next_run_at"].as_str().unwrap_or(""))),
+            AutoCmd::List => { let v = json!(app.list_automations()?); out(cli, &v, |v| for x in v.as_array().unwrap() { println!("#{:<3} {:<24} site #{} every {}h steps {} enabled {} last {}", x["id"], x["name"].as_str().unwrap_or(""), x["site_id"], x["every_hours"], x["steps"], x["enabled"], x["last_status"]); }); }
+            AutoCmd::Run { id, wait } => {
+                let r = app.run_automation_now(*id)?;
+                let rid = r["run_id"].as_i64().unwrap_or(0);
+                if *wait || !matches!(cli.cmd, Cmd::Serve { .. }) {
+                    // the CLI process must stay alive for the run to finish
+                    loop { tokio::time::sleep(std::time::Duration::from_millis(700)).await; let runs = app.automation_runs(*id)?; if let Some(x) = runs.iter().find(|x| x["id"] == rid) { if x["status"] != "running" { out(cli, x, |x| { for l in x["log"].as_array().cloned().unwrap_or_default() { println!("{}", l.as_str().unwrap_or("")); } println!("Status: {}", x["status"].as_str().unwrap_or("")); }); break; } } }
+                }
+            }
+            AutoCmd::Runs { id } => { let v = json!(app.automation_runs(*id)?); out(cli, &v, |v| for r in v.as_array().unwrap() { println!("run #{} {} {} → {}", r["id"], r["status"].as_str().unwrap_or(""), r["started_at"].as_str().unwrap_or(""), r["finished_at"].as_str().unwrap_or("")); }); }
+            AutoCmd::Remove { id } => out(cli, &app.delete_automation(*id)?, |_| println!("Removed automation #{id}")),
+        },
+    }
+    Ok(0)
+}
+
+fn mcp_id(app: &App, name: &str) -> Result<i64> {
+    if let Ok(i) = name.parse::<i64>() { return Ok(i); }
+    app.db.opt_i64("SELECT id FROM mcp_servers WHERE name=?1", [name])?.ok_or_else(|| anyhow::anyhow!("no MCP server named {name} (heo mcp list)"))
+}
+
+fn print_run(cli: &Cli, v: &Value, answers: bool) {
+    out(cli, v, |v| {
+        let m = &v["metrics"];
+        println!("Run #{} — {} · {} answers ({} errors)", v["id"], v["status"].as_str().unwrap_or(""), m["responses"], m["errors"]);
+        println!("Brand mentioned in {:.0}% of answers · your domain cited in {:.0}%", m["brand_mention_rate"].as_f64().unwrap_or(0.0) * 100.0, m["brand_citation_rate"].as_f64().unwrap_or(0.0) * 100.0);
+        println!("Share of voice:");
+        for s in m["share_of_voice"].as_array().cloned().unwrap_or_default() { println!("  {:<24} {:>4} mentions  {:.0}%", s["name"].as_str().unwrap_or(""), s["mentions"], s["share"].as_f64().unwrap_or(0.0) * 100.0); }
+        println!("Most cited domains (native citations):");
+        for d in m["top_cited_domains"].as_array().cloned().unwrap_or_default() { println!("  {:<32} {}", d["domain"].as_str().unwrap_or(""), d["count"]); }
+        if answers { for r in v["responses"].as_array().cloned().unwrap_or_default() { println!("\n— {} · {} · sample {}\nQ: {}\n{}", r["provider"].as_str().unwrap_or(""), r["model"].as_str().unwrap_or(""), r["sample"], r["prompt"].as_str().unwrap_or(""), r["error"].as_str().map(|e| format!("ERROR: {e}")).unwrap_or_else(|| r["text"].as_str().unwrap_or("").to_string())); } }
+    });
+}
