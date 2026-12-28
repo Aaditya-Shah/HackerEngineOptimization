@@ -130,6 +130,18 @@ pub fn router(ctx: Ctx) -> Router {
             .post(|State(c): State<Ctx>, Json(b): Json<Value>| async move { j(c.app.link_monitor_add(&b)) }))
         .route("/link-monitor/{id}", delete(|State(c): State<Ctx>, Path(id): Path<i64>| async move { j(c.app.link_monitor_remove(id)) }))
         .route("/link-monitor/check", post(|State(c): State<Ctx>, Json(b): Json<Value>| async move { j(c.app.link_monitor_check(b["site_id"].as_i64().unwrap_or(0)).await) }))
+        // ---- stage 5 ----
+        .route("/crawls/{id}/pause", post(|State(c): State<Ctx>, Path(id): Path<i64>| async move { j(c.app.pause_crawl(id)) }))
+        .route("/crawls/{id}/resume", post(|State(c): State<Ctx>, Path(id): Path<i64>| async move { j(c.app.resume_crawl(id)) }))
+        .route("/mentions", get(|State(c): State<Ctx>, Query(q): Query<HashMap<String, String>>| async move { j(c.app.list_mentions(qi(&q, "site_id").unwrap_or(0), q.get("unlinked").map(|s| s == "1" || s == "true").unwrap_or(false))) }))
+        .route("/mentions/scan", post(|State(c): State<Ctx>, Json(b): Json<Value>| async move { j(c.app.scan_mentions(&b).await) }))
+        .route("/deliveries", get(|State(c): State<Ctx>| async move { j(c.app.list_deliveries()) }).post(|State(c): State<Ctx>, Json(b): Json<Value>| async move { j(c.app.create_delivery(&b)) }))
+        .route("/deliveries/{id}", delete(|State(c): State<Ctx>, Path(id): Path<i64>| async move { j(c.app.delete_delivery(id)) }))
+        .route("/deliveries/{id}/enable", post(|State(c): State<Ctx>, Path(id): Path<i64>, Json(b): Json<Value>| async move { j(c.app.set_delivery_enabled(id, b["enabled"] != false)) }))
+        .route("/deliveries/{id}/test", post(|State(c): State<Ctx>, Path(id): Path<i64>| async move { j(c.app.test_delivery(id).await) }))
+        .route("/deliveries/send-report", post(|State(c): State<Ctx>, Json(b): Json<Value>| async move {
+            let sid = b["site_id"].as_i64().unwrap_or(0);
+            match c.app.site_digest(sid) { Ok((s, t, h)) => j(c.app.deliver("reports", &s, &t, Some(&h), &json!({"site_id": sid})).await), Err(e) => Err(fail(e)) } }))
         // ---- stage 4: agent layer ----
         .route("/agent/playbooks", get(|State(c): State<Ctx>| async move { Json(json!(c.app.playbooks())) }))
         .route("/agent/playbooks/{name}", get(|State(c): State<Ctx>, Path(name): Path<String>| async move { j(c.app.playbook(&name.replace("~", "/")).map(|t| json!({"name": name, "text": t}))) }))

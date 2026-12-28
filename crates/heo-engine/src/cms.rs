@@ -38,7 +38,8 @@ impl App {
                 let tok = b["access_token"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| bad("an Admin API access token is required (Shopify admin → Apps → Develop apps)"))?;
                 (format!("https://{shop}"), json!({"access_token": tok}))
             }
-            _ => return Err(bad("kind must be wordpress or shopify")),
+            k @ ("ghost" | "webflow") => self.more_connect(k, b)?,
+            _ => return Err(bad("kind must be wordpress, shopify, ghost or webflow")),
         };
         self.db.exec("INSERT INTO cms_connections (site_id, kind, base_url, data_sealed, updated_at) VALUES (?1,?2,?3,?4,?5) ON CONFLICT(site_id) DO UPDATE SET kind=excluded.kind, base_url=excluded.base_url, data_sealed=excluded.data_sealed, updated_at=excluded.updated_at",
             rusqlite::params![site_id, kind, base, self.vault.seal(&data.to_string())?, crate::now()])?;
@@ -70,6 +71,7 @@ impl App {
     pub async fn cms_test(&self, site_id: i64) -> Result<Value> {
         let c = self.conn(site_id)?;
         let r: Result<String> = async {
+            if c.kind == "ghost" || c.kind == "webflow" { return self.more_test(&c).await; }
             if c.kind == "wordpress" { let me = self.wp(&c, reqwest::Method::GET, "/users/me?context=edit", None).await?; Ok(format!("Signed in to WordPress as {} (roles: {}).", me["name"].as_str().unwrap_or(""), me["roles"])) }
             else { let s: Value = self.shop(&c, reqwest::Method::GET, "/shop.json", None).await?; Ok(format!("Connected to Shopify store {}.", s["shop"]["name"].as_str().unwrap_or(""))) }
         }.await;
@@ -79,6 +81,7 @@ impl App {
     /// List editable items: WordPress posts/pages, Shopify products/pages.
     pub async fn cms_items(&self, site_id: i64, item_type: &str, search: Option<&str>) -> Result<Value> {
         let c = self.conn(site_id)?;
+        if c.kind == "ghost" || c.kind == "webflow" { return self.more_items(&c, item_type, search).await; }
         let q = search.filter(|s| !s.is_empty()).map(|s| format!("&search={}", crate::google::urlencode(s))).unwrap_or_default();
         let items: Vec<Value> = if c.kind == "wordpress" {
             let t = if item_type == "page" { "pages" } else { "posts" };
@@ -91,12 +94,14 @@ impl App {
             v[t].as_array().cloned().unwrap_or_default().iter().filter(|p| search.map(|s| p["title"].as_str().unwrap_or("").to_lowercase().contains(&s.to_lowercase())).unwrap_or(true))
                 .map(|p| json!({"id": p["id"].to_string(), "title": p["title"], "url": format!("{base}/{}/{}", if t == "pages" { "pages" } else { "products" }, p["handle"].as_str().unwrap_or("")), "status": if p["published_at"].is_null() { "draft" } else { "published" }, "modified": p["updated_at"]})).collect()
         };
-        Ok(json!({"kind": c.kind, "item_type": item_type, "items": items, "fields": fields_for(&c.kind, item_type)}))
+        let types = if c.kind == "shopify" { json!([{"value": "product", "label": "Products"}, {"value": "page", "label": "Pages"}]) } else { json!([{"value": "post", "label": "Posts"}, {"value": "page", "label": "Pages"}]) };
+        Ok(json!({"kind": c.kind, "item_type": item_type, "types": types, "items": items, "fields": fields_for(&c.kind, item_type)}))
     }
 
     /// Current value of every editable field of one item.
     pub async fn cms_item(&self, site_id: i64, item_type: &str, id: &str) -> Result<Value> {
         let c = self.conn(site_id)?;
+        if c.kind == "ghost" || c.kind == "webflow" { return self.more_item(&c, item_type, id).await; }
         if c.kind == "wordpress" {
             let t = if item_type == "page" { "pages" } else { "posts" };
             let p = self.wp(&c, reqwest::Method::GET, &format!("/{t}/{id}?context=edit"), None).await?;
@@ -113,6 +118,7 @@ impl App {
     }
 
     async fn cms_write(&self, c: &Conn, item_type: &str, id: &str, field: &str, value: &str) -> Result<()> {
+        if c.kind == "ghost" || c.kind == "webflow" { return self.more_write(c, item_type, id, field, value).await; }
         if c.kind == "wordpress" {
             let t = if item_type == "page" { "pages" } else { "posts" };
             self.wp(c, reqwest::Method::POST, &format!("/{t}/{id}"), Some(json!({field: value}))).await?;
@@ -135,15 +141,16 @@ impl App {
         let proposed_by = b["proposed_by"].as_str().unwrap_or("user").to_string();
         let note = b["note"].as_str().unwrap_or("").to_string();
         if field == "new_draft" {
-            if c.kind != "wordpress" { return Err(bad("new drafts are supported for WordPress posts")); }
+            if c.kind != "wordpress" && c.kind != "ghost" { return Err(bad("new drafts are supported for WordPress and Ghost posts")); }
             let title = b["title"].as_str().unwrap_or("Untitled draft");
             let id = self.db.insert("INSERT INTO cms_changes (site_id, kind, item_type, item_id, item_title, field, before_value, after_value, note, proposed_by, created_at) VALUES (?1,?2,'post','new',?3,'new_draft',NULL,?4,?5,?6,?7)",
                 rusqlite::params![site_id, c.kind, title, json!({"title": title, "content": after}).to_string(), note, proposed_by, crate::now()])?;
             return self.cms_change(id);
         }
         let id_s = b["item_id"].as_str().map(String::from).or(b["item_id"].as_i64().map(|i| i.to_string())).ok_or_else(|| bad("item_id is required"))?;
-        if !fields_for(&c.kind, &item_type).iter().any(|f| f == &field) { return Err(bad(format!("field must be one of {}", fields_for(&c.kind, &item_type).join(", ")))); }
+        if c.kind != "webflow" && !fields_for(&c.kind, &item_type).iter().any(|f| f == &field) { return Err(bad(format!("field must be one of {}", fields_for(&c.kind, &item_type).join(", ")))); }
         let item = self.cms_item(site_id, &item_type, &id_s).await?;
+        if !item["fields"].as_object().map(|o| o.contains_key(&field)).unwrap_or(false) { return Err(bad(format!("this item has no text field {field}; fields: {}", item["fields"].as_object().map(|o| o.keys().cloned().collect::<Vec<_>>().join(", ")).unwrap_or_default()))); }
         let before = item["fields"][&field].as_str().unwrap_or("").to_string();
         if before == after { return Err(bad("the new value is the same as the current one")); }
         let id = self.db.insert("INSERT INTO cms_changes (site_id, kind, item_type, item_id, item_title, item_url, field, before_value, after_value, note, proposed_by, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
@@ -187,6 +194,7 @@ impl App {
         let res: Result<Option<(String, String)>> = async {
             if field == "new_draft" {
                 let d: Value = serde_json::from_str(&after)?;
+                if c.kind == "ghost" { return Ok(Some(self.ghost_create_draft(&c, d["title"].as_str().unwrap_or("Untitled"), d["content"].as_str().unwrap_or("")).await?)); }
                 let content = crate::content::markdown_to_html(d["content"].as_str().unwrap_or(""));
                 let p = self.wp(&c, reqwest::Method::POST, "/posts", Some(json!({"title": d["title"], "content": content, "status": "draft"}))).await?;
                 return Ok(Some((p["id"].to_string(), p["link"].as_str().unwrap_or("").to_string())));
@@ -216,7 +224,8 @@ impl App {
         let c = self.conn(site_id)?;
         let item_id = ch["item_id"].as_str().unwrap_or("").to_string();
         let field = ch["field"].as_str().unwrap_or("").to_string();
-        if field == "new_draft" { self.wp(&c, reqwest::Method::DELETE, &format!("/posts/{item_id}"), None).await.map_err(|e| bad(e.to_string()))?; }
+        if field == "new_draft" && c.kind == "ghost" { self.ghost_delete(&c, &item_id).await.map_err(|e| bad(e.to_string()))?; }
+        else if field == "new_draft" { self.wp(&c, reqwest::Method::DELETE, &format!("/posts/{item_id}"), None).await.map_err(|e| bad(e.to_string()))?; }
         else { self.cms_write(&c, ch["item_type"].as_str().unwrap_or("post"), &item_id, &field, ch["before_value"].as_str().unwrap_or("")).await.map_err(|e| bad(e.to_string()))?; }
         self.db.exec("UPDATE cms_changes SET status='rolled_back', rolled_back_at=?1 WHERE id=?2", rusqlite::params![crate::now(), id])?;
         self.cms_change(id)
@@ -228,6 +237,7 @@ pub fn fields_for(kind: &str, item_type: &str) -> Vec<String> {
         ("wordpress", _) => &["title", "content", "excerpt", "slug"],
         ("shopify", "page") => &["title", "body_html"],
         ("shopify", _) => &["title", "body_html", "seo_title", "seo_description"],
+        ("ghost", _) => crate::cms_more::GHOST_FIELDS,
         _ => &[],
     };
     v.iter().map(|s| s.to_string()).collect()

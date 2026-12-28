@@ -63,9 +63,21 @@ Legend: ✅ works and tested · 🧪 works, tested only against local test serve
 | Plugin system: manifest/zip import, permissions, workflows as MCP tools, playbooks, prompts, optional MCP server | ✅ | Two example plugins tested; publish/delete blocked |
 | Screens: Agent Hub, Clients, Alerts, Plugins (drag and drop) | 🧪 | API calls verified; screens not yet seen in a real window |
 
-## Stage 5 (next)
-- ⏳ Crawl pause/resume, email/webhook report delivery, brand-mention monitoring
-- ⏳ More CMS connectors (Webflow, Ghost)
+## Stage 5 (0.5.0, delivered)
+| Feature | Status | Notes |
+|---|---|---|
+| Crawl pause / resume / finish-now, frontier saved in the database, works across processes | ✅ | Tested: a crawl paused from another process resumes and fetches every page once |
+| Interrupted-crawl detection by heartbeat (fixes the CLI marking the desktop app's running crawl as failed) | ✅ | |
+| Report and alert delivery: email (SMTP), Slack, Discord, Teams, generic webhook; automation steps | ✅ / 🔌 | Tested with a local test SMTP server and webhook; real providers untested |
+| Brand-mention tracking with link check | 🔌 | Needs DataForSEO or SerpApi |
+| Ghost publishing (Admin API JWT; posts/pages; meta fields; drafts; rollback) | ✅ / 🔌 | Tested against a fake Ghost Admin API; not yet a real Ghost site |
+| Webflow publishing (CMS item text fields, live updates, rollback) | 🔌 | Built on the Data API v2; not tested against a real site |
+| Screens: Brand Mentions, Report Delivery; pause/resume buttons; Ghost and Webflow in Publishing | 🧪 | |
+
+## Next
+- ⏳ Native window shell (Tauri/wry), signed Windows installer, macOS build
+- ⏳ Local SEO (NAP consistency, LocalBusiness per location, review APIs)
+- ⏳ PostgreSQL backend + users/roles for self-hosted team servers
 - ⏳ Local SEO (NAP consistency, LocalBusiness generator per location, review APIs)
 - ⏳ Visual workflow builder, webhooks, approval gates, notifications
 - ⏳ Plugin SDK with permission manifests (WASM sandbox)

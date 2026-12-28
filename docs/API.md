@@ -158,3 +158,15 @@ Kinds: `crawl_progress {crawl_id, pages_done, queued, errors, status}`, `crawl_d
 | GET/DELETE | /api/plugins/{id} | |
 | POST | /api/plugins/{id}/enable `{enabled}`, /api/plugins/{id}/run/{workflow} `{inputs…}` | |
 | GET | /api/plugins/{id}/runs | |
+
+## Stage 5 additions (0.5.0)
+| Method | Path | Notes |
+|---|---|---|
+| POST | /api/crawls/{id}/pause, /api/crawls/{id}/resume | `/cancel` on a paused crawl finishes it with the pages crawled so far |
+| GET | /api/mentions?site_id=&unlinked=1 | |
+| POST | /api/mentions/scan | `{site_id, queries?[], location?, check_links?}` (DataForSEO or SerpApi) |
+| GET/POST | /api/deliveries | email: `{kind:"email", name, to, from, smtp_host, smtp_port?, username?, password?, tls?: starttls\|tls\|none, events?}`; webhook: `{kind:"webhook", name, url, format?: generic\|slack\|discord\|teams, events?}` |
+| DELETE | /api/deliveries/{id} | |
+| POST | /api/deliveries/{id}/enable `{enabled}`, /api/deliveries/{id}/test | |
+| POST | /api/deliveries/send-report `{site_id}` | |
+| POST | /api/cms/connect | also `kind: "ghost"` (`base_url`, `access_token` = Admin API key) and `kind: "webflow"` (`base_url` = site ID, `access_token`) |

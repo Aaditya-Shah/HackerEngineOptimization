@@ -8,7 +8,8 @@ export HEO_DATA_DIR=$(mktemp -d)
 python3 tests/serve.py & SRV=$!
 python3 tests/mock_ai.py & AI=$!
 python3 tests/mock_wp.py & WP=$!
-trap 'kill $SRV $AI $WP 2>/dev/null; rm -rf "$HEO_DATA_DIR"' EXIT
+python3 tests/mock_smtp.py "$HEO_DATA_DIR/mail.txt" & SMTP=$!
+trap 'kill $SRV $AI $WP $SMTP 2>/dev/null; rm -rf "$HEO_DATA_DIR"' EXIT
 sleep 1
 pass=0; fail=0
 check() { if grep -q "$2" <<<"$OUT"; then echo "  ✔ $1"; pass=$((pass+1)); else echo "  ✘ $1"; fail=$((fail+1)); fi; }
@@ -123,5 +124,42 @@ OUT=$($HEO plugin run new-client-onboarding onboard --input url=http://127.0.0.1
 check "plugin: zip + chained steps"  '"total_effort_hours_estimate"'
 OUT=$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"e2e","version":"1"}}}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | (cat; sleep 1) | $HEO mcp serve 2>/dev/null)
 check "plugin: MCP tool listed"      'plugin__local-seo-starter__location-page-check'
+# ---- stage 5 ----
+$HEO crawl http://127.0.0.1:8765/ --local --concurrency 1 --delay-ms 500 --json > "$HEO_DATA_DIR/pc.json" &
+CP=$!
+sleep 2.5
+PCID=$(python3 -c "import sqlite3; print(sqlite3.connect('$HEO_DATA_DIR/heo.db').execute(\"SELECT id FROM crawls WHERE status='running' ORDER BY id DESC\").fetchone()[0])")
+$HEO crawl-pause $PCID >/dev/null; wait $CP || true
+OUT=$(cat "$HEO_DATA_DIR/pc.json")
+check "crawl: paused across processes" '"status": "paused"'
+OUT=$($HEO crawl-resume $PCID --local --json)
+check "crawl: resumed to done"       '"status": "done"'
+FULL=$(python3 -c "import sqlite3; c=sqlite3.connect('$HEO_DATA_DIR/heo.db'); a=c.execute('SELECT pages_done FROM crawls WHERE id=1').fetchone()[0]; b=c.execute('SELECT COUNT(*) FROM pages WHERE crawl_id=$PCID').fetchone()[0]; print('same' if a==b else f'diff {a} {b}')")
+OUT=$FULL; check "crawl: resume crawls every page once" 'same'
+OUT=$($HEO mentions scan --site $SITE 2>&1 || true)
+check "mentions: honest no-provider" 'never invents mentions'
+HOOK=http://127.0.0.1:8767/_hook $HEO deliver add-webhook --name Hook --url-env HOOK --format generic >/dev/null
+$HEO deliver add-email --name Mail --to owner@example.test --from heo@example.test --smtp-host 127.0.0.1 --smtp-port 8768 --tls none >/dev/null
+OUT=$($HEO deliver test 1 --json)
+check "deliver: webhook test"        '"ok": true'
+OUT=$($HEO deliver test 2 --json)
+check "deliver: email test"          '"ok": true'
+OUT=$($HEO deliver send --site $SITE --json)
+check "deliver: report to both"      '"sent": 2'
+OUT=$(curl -s http://127.0.0.1:8767/_hooks)
+check "deliver: report content"      'HEO report for'
+OUT=$(cat "$HEO_DATA_DIR/mail.txt")
+check "deliver: email content"       'Subject: HEO report'
+GSITE=$($HEO site add http://127.0.0.1:8767/ --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+GKEY='6489abc:0123456789abcdef0123456789abcdef' $HEO cms connect --site $GSITE --kind ghost --url http://127.0.0.1:8767 --secret-env GKEY >/dev/null
+OUT=$($HEO cms test --site $GSITE --json)
+check "ghost: signed JWT accepted"   'Connected to Ghost site Mock Ghost'
+GC=$($HEO cms propose --site $GSITE --item g1 --field meta_title --value "Better title" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+$HEO cms publish $GC --yes >/dev/null
+OUT=$(curl -s http://127.0.0.1:8767/_ghost)
+check "ghost: published"             '"meta_title": "Better title"'
+$HEO cms rollback $GC --yes >/dev/null
+OUT=$(curl -s http://127.0.0.1:8767/_ghost)
+check "ghost: rolled back"           '"meta_title": ""'
 echo "passed $pass, failed $fail"
 [ "$fail" -eq 0 ]

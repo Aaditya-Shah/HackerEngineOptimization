@@ -49,7 +49,7 @@ impl App {
         for d in DEFS {
             let data = self.integration(d.name).ok().flatten();
             let meta: Value = self.db.row("SELECT meta, updated_at FROM integrations WHERE name=?1", [d.name])?.map(|r| { let mut m: Value = serde_json::from_str(r["meta"].as_str().unwrap_or("{}")).unwrap_or(json!({})); m["updated_at"] = r["updated_at"].clone(); m }).unwrap_or(json!({}));
-            let required: Vec<&str> = d.fields.iter().map(|f| f.0).filter(|f| !(d.name == "pagespeed")).collect();
+            let required: Vec<&str> = d.fields.iter().map(|f| f.0).filter(|_| d.name != "pagespeed").collect();
             let configured = match &data { Some(v) => required.iter().all(|f| v.get(*f).map(|x| x.as_str().map(|s| !s.is_empty()).unwrap_or(false)).unwrap_or(false)), None => d.name == "pagespeed" };
             let connected = if d.name == "google" { data.as_ref().map(|v| v.get("refresh_token").is_some()).unwrap_or(false) } else { configured };
             let fields: Vec<Value> = d.fields.iter().map(|(f, l, secret)| {

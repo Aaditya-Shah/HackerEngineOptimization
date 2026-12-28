@@ -84,6 +84,16 @@ CREATE INDEX alerts_site ON alerts(site_id, created_at);
 CREATE TABLE plugins (id TEXT PRIMARY KEY, manifest TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0, installed_at TEXT NOT NULL, source TEXT NOT NULL DEFAULT '');
 CREATE TABLE plugin_runs (id INTEGER PRIMARY KEY, plugin_id TEXT NOT NULL, workflow TEXT NOT NULL, status TEXT NOT NULL, log TEXT NOT NULL DEFAULT '[]', result TEXT, started_at TEXT NOT NULL, finished_at TEXT);
 "#,
+r#"
+ALTER TABLE crawls ADD COLUMN heartbeat_at TEXT;
+CREATE TABLE crawl_frontier (crawl_id INTEGER NOT NULL REFERENCES crawls(id) ON DELETE CASCADE, url TEXT NOT NULL, depth INTEGER NOT NULL);
+CREATE INDEX crawl_frontier_crawl ON crawl_frontier(crawl_id);
+CREATE TABLE deliveries (id INTEGER PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL, data_sealed TEXT NOT NULL DEFAULT '', events TEXT NOT NULL DEFAULT '["alerts","reports"]',
+  enabled INTEGER NOT NULL DEFAULT 1, last_status TEXT, last_at TEXT, created_at TEXT NOT NULL);
+CREATE TABLE brand_mentions (id INTEGER PRIMARY KEY, site_id INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE, query TEXT NOT NULL, url TEXT NOT NULL, domain TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '', snippet TEXT NOT NULL DEFAULT '', links_to_site INTEGER, link_checked_at TEXT, provider TEXT NOT NULL, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL,
+  UNIQUE(site_id, url));
+"#,
 ];
 
 impl Db {
@@ -94,9 +104,11 @@ impl Db {
         for (i, m) in MIGRATIONS.iter().enumerate().skip(v as usize) {
             conn.execute_batch(&format!("BEGIN; {m}; PRAGMA user_version={}; COMMIT;", i + 1))?;
         }
-        // crawls left "running" by a crash are marked as interrupted
-        conn.execute("UPDATE crawls SET status='failed', error='HEO stopped while this crawl was running' WHERE status IN ('running','queued')", [])?;
-        conn.execute("UPDATE vis_runs SET status='failed' WHERE status='running'", [])?;
+        // Crawls whose process stopped (no heartbeat for 2 minutes) are marked as interrupted. Another HEO
+        // process (CLI next to the desktop app) may legitimately be running one, so live crawls are left alone.
+        conn.execute("UPDATE crawls SET status='failed', error='HEO stopped while this crawl was running' WHERE status IN ('running','queued','pausing')
+            AND COALESCE(heartbeat_at, started_at) < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 minutes')", [])?;
+        conn.execute("UPDATE vis_runs SET status='failed' WHERE status='running' AND created_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-3 hours')", [])?;
         Ok(Db { conn: Arc::new(Mutex::new(conn)) })
     }
 

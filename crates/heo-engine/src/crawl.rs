@@ -179,7 +179,7 @@ async fn run_inner(app: &App, crawl_id: i64) -> Result<()> {
     let cancel = app.cancel_flag(crawl_id);
     let ua = settings.user_agent.clone().unwrap_or_else(|| app.config.read().user_agent.clone());
     let client = net::client(&ua, 20);
-    app.db.exec("UPDATE crawls SET status='running' WHERE id=?1", [crawl_id])?;
+    app.db.exec("UPDATE crawls SET status='running', heartbeat_at=?2 WHERE id=?1", rusqlite::params![crawl_id, crate::now()])?;
     net::check_target(&start, settings.allow_private).await?;
 
     let host = net::registrable_host(start.host_str().unwrap_or(""));
@@ -190,15 +190,32 @@ async fn run_inner(app: &App, crawl_id: i64) -> Result<()> {
 
     let mut queue: VecDeque<(Url, usize)> = VecDeque::new();
     let mut seen: HashSet<String> = HashSet::new();
-    seen.insert(start.to_string());
-    queue.push_back((start.clone(), 0));
     let mut sitemap_seeds: VecDeque<Url> = sitemap_urls.iter().filter_map(|s| Url::parse(s).ok()).filter(|u| u.host_str().map(net::registrable_host).as_deref() == Some(host.as_str())).collect();
+    // resuming a paused crawl: pages already fetched are seen, the saved frontier is the queue
+    let frontier = app.db.rows("SELECT url, depth FROM crawl_frontier WHERE crawl_id=?1", [crawl_id])?;
+    let resumed = !frontier.is_empty() || app.db.count("SELECT COUNT(*) FROM pages WHERE crawl_id=?1", [crawl_id])? > 0;
+    let (mut done0, mut errors0) = (0usize, 0usize);
+    if resumed {
+        for p in app.db.rows("SELECT url, status FROM pages WHERE crawl_id=?1", [crawl_id])? { seen.insert(p["url"].as_str().unwrap_or("").to_string()); done0 += 1; if p["status"].as_i64() == Some(0) { errors0 += 1; } }
+        let mut sm = VecDeque::new();
+        for f in &frontier {
+            let Ok(u) = Url::parse(f["url"].as_str().unwrap_or("")) else { continue };
+            let d = f["depth"].as_i64().unwrap_or(0) as usize;
+            if d == audit::SITEMAP_ONLY { sm.push_back(u); } else if seen.insert(u.to_string()) { queue.push_back((u, d)); }
+        }
+        sitemap_seeds = sm;
+        app.db.exec("DELETE FROM crawl_frontier WHERE crawl_id=?1", [crawl_id])?;
+    } else {
+        seen.insert(start.to_string());
+        queue.push_back((start.clone(), 0));
+    }
     let max = settings.max_pages.clamp(1, 100_000);
     let conc = if settings.render_js { settings.concurrency.clamp(1, 3) } else { settings.concurrency.clamp(1, 64) };
     if settings.render_js && crate::render::browser_path().is_none() { anyhow::bail!("JavaScript rendering needs Microsoft Edge, Google Chrome, Brave or Chromium installed"); }
     let mut inflight = FuturesUnordered::new();
-    let (mut done, mut errors) = (0usize, 0usize);
-    let mut started = 0usize;
+    let (mut done, mut errors) = (done0, errors0);
+    let mut started = done0;
+    let mut pending: HashMap<String, usize> = HashMap::new();
     let mut last_emit = std::time::Instant::now();
 
     loop {
@@ -218,6 +235,7 @@ async fn run_inner(app: &App, crawl_id: i64) -> Result<()> {
                 }
             }
             started += 1;
+            pending.insert(u.to_string(), depth);
             let c = client.clone();
             let ap = settings.allow_private;
             let render = settings.render_js;
@@ -233,6 +251,7 @@ async fn run_inner(app: &App, crawl_id: i64) -> Result<()> {
             });
         }
         let Some((u, depth, res, dom)) = inflight.next().await else { break };
+        pending.remove(&u.to_string());
         done += 1;
         let (rec, links) = match res {
             Ok(f) => {
@@ -285,11 +304,27 @@ async fn run_inner(app: &App, crawl_id: i64) -> Result<()> {
         if last_emit.elapsed().as_millis() > 250 || inflight.is_empty() {
             last_emit = std::time::Instant::now();
             let q = queue.len() + sitemap_seeds.len();
-            app.db.exec("UPDATE crawls SET pages_done=?1, queued=?2, errors=?3 WHERE id=?4", rusqlite::params![done as i64, q as i64, errors as i64, crawl_id])?;
+            app.db.exec("UPDATE crawls SET pages_done=?1, queued=?2, errors=?3, heartbeat_at=?5 WHERE id=?4", rusqlite::params![done as i64, q as i64, errors as i64, crawl_id, crate::now()])?;
+            // a pause requested from another HEO process (CLI, desktop app) arrives through the database
+            if app.db.row("SELECT status FROM crawls WHERE id=?1", [crawl_id])?.map(|r| r["status"] == "pausing").unwrap_or(false) { cancel.store(true, Ordering::Relaxed); }
             app.emit(serde_json::json!({"kind":"crawl_progress","crawl_id":crawl_id,"pages_done":done,"queued":q,"errors":errors,"status":"running"}));
         }
     }
     let cancelled = cancel.load(Ordering::Relaxed);
+    let pausing = cancelled && app.db.row("SELECT status FROM crawls WHERE id=?1", [crawl_id])?.map(|r| r["status"] == "pausing").unwrap_or(false);
+    if pausing {
+        let c = app.db.conn.lock();
+        let tx = c.unchecked_transaction()?;
+        for (u, d) in pending.iter() { tx.execute("INSERT INTO crawl_frontier (crawl_id, url, depth) VALUES (?1,?2,?3)", rusqlite::params![crawl_id, u, *d as i64])?; }
+        for (u, d) in queue.iter() { tx.execute("INSERT INTO crawl_frontier (crawl_id, url, depth) VALUES (?1,?2,?3)", rusqlite::params![crawl_id, u.to_string(), *d as i64])?; }
+        for u in sitemap_seeds.iter() { tx.execute("INSERT INTO crawl_frontier (crawl_id, url, depth) VALUES (?1,?2,?3)", rusqlite::params![crawl_id, u.to_string(), audit::SITEMAP_ONLY as i64])?; }
+        let q = pending.len() + queue.len() + sitemap_seeds.len();
+        tx.execute("UPDATE crawls SET status='paused', pages_done=?1, queued=?2, errors=?3 WHERE id=?4", rusqlite::params![done as i64, q as i64, errors as i64, crawl_id])?;
+        tx.commit()?;
+        drop(c);
+        app.emit(serde_json::json!({"kind":"crawl_progress","crawl_id":crawl_id,"pages_done":done,"queued":q,"errors":errors,"status":"paused"}));
+        return Ok(());
+    }
     let ctx = audit::SiteContext { robots_status, robots: robots.clone(), sitemap_files, sitemap_urls: sitemap_set, start: start.clone() };
     let score = audit::run_site(app, crawl_id, &ctx)?;
     let status = if cancelled { "cancelled" } else { "done" };

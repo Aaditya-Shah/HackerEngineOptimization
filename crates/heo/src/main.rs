@@ -106,8 +106,31 @@ enum Cmd {
     #[command(subcommand)] Alerts(AlertCmd),
     /// Plugins: install, enable, run workflows
     #[command(subcommand)] Plugin(PluginCmd),
+    /// Pause a running crawl (works across HEO processes)
+    CrawlPause { id: i64 },
+    /// Resume a paused crawl and wait for it to finish
+    CrawlResume { id: i64 },
+    /// Brand mentions on the web (DataForSEO or SerpApi)
+    #[command(subcommand)] Mentions(MentionCmd),
+    /// Where alerts and reports are delivered (email, webhooks)
+    #[command(subcommand)] Deliver(DeliverCmd),
     /// Shell completions (bash, zsh, fish, powershell, elvish)
     Completions { shell: clap_complete::Shell },
+}
+
+#[derive(Subcommand)]
+enum MentionCmd { Scan { #[arg(long)] site: i64, #[arg(long = "query")] queries: Vec<String> }, List { #[arg(long)] site: i64, #[arg(long)] unlinked: bool } }
+#[derive(Subcommand)]
+enum DeliverCmd {
+    List,
+    /// Webhook (Slack, Discord, Teams or generic JSON): heo deliver add-webhook --name Team --url-env SLACK_WEBHOOK --format slack
+    AddWebhook { #[arg(long)] name: String, #[arg(long)] url_env: String, #[arg(long, default_value = "generic", value_parser = ["generic", "slack", "discord", "teams"])] format: String },
+    /// Email through your own SMTP server; the password is read from --password-env
+    AddEmail { #[arg(long)] name: String, #[arg(long)] to: String, #[arg(long)] smtp_host: String, #[arg(long, default_value_t = 587)] smtp_port: u16, #[arg(long)] username: Option<String>, #[arg(long)] password_env: Option<String>, #[arg(long)] from: Option<String>, #[arg(long, default_value = "starttls", value_parser = ["starttls", "tls", "none"])] tls: String },
+    Test { id: i64 },
+    Remove { id: i64 },
+    /// Send the site report to every destination subscribed to reports
+    Send { #[arg(long)] site: i64 },
 }
 
 #[derive(Subcommand)]
@@ -180,7 +203,7 @@ enum BlCmd {
 #[derive(Subcommand)]
 enum CmsCmd {
     /// heo cms connect --site 1 --kind wordpress --url https://blog.example --user me --secret-env WP_APP_PASSWORD
-    Connect { #[arg(long)] site: i64, #[arg(long, value_parser = ["wordpress", "shopify"])] kind: String, #[arg(long)] url: String, #[arg(long)] user: Option<String>,
+    Connect { #[arg(long)] site: i64, #[arg(long, value_parser = ["wordpress", "shopify", "ghost", "webflow"])] kind: String, #[arg(long)] url: String, #[arg(long)] user: Option<String>,
               /// Environment variable holding the application password / access token
               #[arg(long)] secret_env: String },
     Test { #[arg(long)] site: i64 },
@@ -728,6 +751,26 @@ async fn run(cli: &Cli) -> Result<i32> {
                 for kv in inputs { let (k, v) = kv.split_once('=').ok_or_else(|| anyhow::anyhow!("--input must be key=value"))?; m.insert(k.into(), serde_json::from_str(v).unwrap_or(json!(v))); }
                 out(cli, &app.run_workflow(id, workflow, &Value::Object(m)).await?, |v| println!("{}", serde_json::to_string_pretty(&v["result"]).unwrap_or_default()))
             }
+        },
+        Cmd::CrawlPause { id } => out(cli, &app.pause_crawl(*id)?, |_| println!("Pausing crawl #{id}; the unfetched URLs are saved. Resume with: heo crawl-resume {id}")),
+        Cmd::CrawlResume { id } => {
+            app.resume_crawl(*id)?;
+            loop { tokio::time::sleep(std::time::Duration::from_millis(600)).await; let c = app.get_crawl(*id)?; let st = c["status"].as_str().unwrap_or("").to_string(); if !cli.quiet && !cli.json { eprint!("\r{} pages · {} queued   ", c["pages_done"], c["queued"]); } if st != "running" && st != "pausing" { out(cli, &c, |c| println!("\nCrawl #{} {} · {} pages · score {}", c["id"], c["status"].as_str().unwrap_or(""), c["pages_done"], c["score"])); break; } }
+        }
+        Cmd::Mentions(m) => match m {
+            MentionCmd::Scan { site, queries } => out(cli, &app.scan_mentions(&json!({"site_id": site, "queries": queries})).await?, |v| println!("{} results · {} new mentions · {} pages checked for a link ({})", v["results_seen"], v["new_mentions"], v["links_checked"], v["source"].as_str().unwrap_or(""))),
+            MentionCmd::List { site, unlinked } => out(cli, &app.list_mentions(*site, *unlinked)?, |v| { println!("{} mentions · {} link to you · {} do not", v["total"], v["linked"], v["unlinked"]); for i in v["items"].as_array().cloned().unwrap_or_default().iter().take(50) { println!("  {:<8} {}", match i["links_to_site"].as_bool() { Some(true) => "linked", Some(false) => "UNLINKED", None => "?" }, i["url"].as_str().unwrap_or("")); } }),
+        },
+        Cmd::Deliver(d) => match d {
+            DeliverCmd::List => { let v = json!(app.list_deliveries()?); out(cli, &v, |v| for d in v.as_array().unwrap() { println!("#{:<3} {:<20} {:<8} {:<36} {} last: {}", d["id"], d["name"].as_str().unwrap_or(""), d["kind"].as_str().unwrap_or(""), d["target"].as_str().unwrap_or(""), d["events"], d["last_status"].as_str().unwrap_or("—")); }); }
+            DeliverCmd::AddWebhook { name, url_env, format } => { let u = std::env::var(url_env).map_err(|_| anyhow::anyhow!("environment variable {url_env} is not set"))?; out(cli, &app.create_delivery(&json!({"kind": "webhook", "name": name, "url": u, "format": format}))?, |v| println!("Added webhook #{}", v["id"])) }
+            DeliverCmd::AddEmail { name, to, smtp_host, smtp_port, username, password_env, from, tls } => {
+                let pw = match password_env { Some(e) => Some(std::env::var(e).map_err(|_| anyhow::anyhow!("environment variable {e} is not set"))?), None => None };
+                out(cli, &app.create_delivery(&json!({"kind": "email", "name": name, "to": to, "smtp_host": smtp_host, "smtp_port": smtp_port, "username": username, "password": pw, "from": from, "tls": tls}))?, |v| println!("Added email destination #{}", v["id"]))
+            }
+            DeliverCmd::Test { id } => out(cli, &app.test_delivery(*id).await?, |v| println!("{}", v["message"].as_str().unwrap_or(""))),
+            DeliverCmd::Remove { id } => out(cli, &app.delete_delivery(*id)?, |_| println!("Removed #{id}")),
+            DeliverCmd::Send { site } => { let (s, t, h) = app.site_digest(*site)?; out(cli, &app.deliver("reports", &s, &t, Some(&h), &json!({"site_id": site})).await?, |v| println!("Sent to {} destination(s); failed: {}", v["sent"], v["failed"])) }
         },
         Cmd::Automation(a) => match a {
             AutoCmd::Add { site, name, steps, every_hours, providers } => out(cli, &app.create_automation(&json!({"site_id": site, "name": name, "steps": steps, "every_hours": every_hours, "provider_ids": providers}))?, |v| println!("Automation #{} created; next run {} (runs while `heo serve` or `heo app` is open)", v["id"], v["next_run_at"].as_str().unwrap_or(""))),

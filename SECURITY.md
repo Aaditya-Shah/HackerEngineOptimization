@@ -13,3 +13,7 @@ Built-in protections: token-authenticated API and MCP HTTP, loopback binding by 
 - A plugin is data (a JSON manifest), not code. HEO runs no plugin code; workflows can only call HEO's own tools.
 - Plugins install disabled. Tools that change data need the plugin's `write` permission; `cms_publish_change`, `cms_rollback_change` and `seo_delete_site` are refused for every plugin.
 - A plugin's optional external MCP server is registered only when you enable the plugin and is not exposed to agents until you turn on Expose in MCP Hub. Treat external servers like any program you install.
+
+## Delivery (0.5)
+- SMTP passwords and webhook URLs are sealed in the vault; the API shows only the webhook host.
+- HEO sends only to destinations you add. Webhook URLs must be https (loopback allowed for testing).

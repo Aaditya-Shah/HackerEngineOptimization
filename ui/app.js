@@ -500,7 +500,7 @@ async function runBusy(button, fn) {
 function badge(text, cls = '', title) { return h('span', { class: `badge ${cls}`, title }, text); }
 function sevBadge(sev) { return h('span', { class: `badge sev-${sev}` }, h('span', { class: 'bdot' }), sev); }
 function statusBadge(status) {
-  const map = { done: 'ok', finished: 'ok', success: 'ok', ok: 'ok', running: 'accent pulse', queued: 'outline', cancelled: 'warn', failed: 'bad', error: 'bad' };
+  const map = { done: 'ok', finished: 'ok', success: 'ok', ok: 'ok', running: 'accent pulse', queued: 'outline', paused: 'warn', pausing: 'warn', cancelled: 'warn', failed: 'bad', error: 'bad' };
   const cls = map[status] || '';
   return h('span', { class: `badge ${cls}` }, (status === 'running' || status === 'queued') ? h('span', { class: 'bdot' }) : null, status || 'unknown');
 }
@@ -1045,6 +1045,8 @@ const NAV = [
     { id: 'agent', label: 'Agent Hub', icon: 'terminal', href: '#/agent', key: 'h', desc: 'Playbooks, setup, plans' },
     { id: 'clients', label: 'Clients', icon: 'folder', href: '#/clients', key: 'y', desc: 'Targets, estimates, progress' },
     { id: 'alerts', label: 'Alerts', icon: 'alert', href: '#/alerts', key: 'q', desc: 'Drops, gains, losses' },
+    { id: 'mentions', label: 'Brand Mentions', icon: 'search', href: '#/mentions', key: 'f', desc: 'Who names you, who links' },
+    { id: 'delivery', label: 'Report Delivery', icon: 'mail', href: '#/delivery', key: 'd', desc: 'Email and webhooks' },
     { id: 'plugins', label: 'Plugins', icon: 'layers', href: '#/plugins', key: 'z', desc: 'Extensions' },
   ] },
   { group: 'Connect', items: [
@@ -1093,6 +1095,8 @@ const ROUTES = [
   ['clients/:id', pageClientDetail, 'clients'],
   ['alerts', pageAlerts, 'alerts'],
   ['plugins', pagePlugins, 'plugins'],
+  ['mentions', pageMentions, 'mentions'],
+  ['delivery', pageDelivery, 'delivery'],
 ];
 
 function parseHash() {
@@ -1703,6 +1707,9 @@ function liveCrawlCard(crawl, { onCancel, showLink = true } = {}) {
       h('div', { class: 'row' }, h('strong', null, `Crawl #${crawl.id}`), h('span', { class: 'muted ellipsis', style: { maxWidth: '360px' } }, crawl.start_url), statusEl),
       h('div', { class: 'row' },
         showLink ? btn('View', { size: 'sm', href: `#/crawls/${crawl.id}` }) : null,
+        btn('Pause', { size: 'sm', iconName: 'stop', onClick: async () => {
+          try { await POST(`/crawls/${crawl.id}/pause`); toast(`Pausing crawl #${crawl.id}. You can resume it any time, even after closing HEO.`, { type: 'info', timeout: 5000 }); if (onCancel) onCancel(); } catch (err) { toast(err.message, { type: 'error' }); }
+        } }),
         btn('Cancel', { size: 'sm', kind: 'danger', iconName: 'stop', onClick: async () => {
           if (!(await confirmDialog(`Stop crawl #${crawl.id}? Pages crawled so far are kept.`, { title: 'Cancel crawl?', confirm: 'Stop crawl' }))) return;
           await POST(`/crawls/${crawl.id}/cancel`);
@@ -1823,7 +1830,9 @@ async function pageCrawlDetail(ctx) {
     ctx.crumbs([{ label: 'Crawler', href: '#/crawls' }, ...(site ? [{ label: site.name || site.host, href: `#/sites/${site.id}` }] : []), { label: `Crawl #${id}` }]);
     const reportBtn = (fmtName, label) => btn(label, { size: 'sm', iconName: 'download', onClick: () => downloadFile(`/crawls/${id}/report?format=${fmtName}`, `heo-crawl-${id}.${fmtName === 'md' ? 'md' : fmtName}`) });
     const total = SEVERITIES.reduce((a, k) => a + ((findings.summary || {})[k] || 0), 0);
-    liveCard = running ? liveCrawlCard(crawl, { showLink: false, onCancel: () => setTimeout(load, 600) }) : null;
+    liveCard = running ? liveCrawlCard(crawl, { showLink: false, onCancel: () => setTimeout(load, 600) }) : (crawl.status === 'paused' || crawl.status === 'pausing') ? alertBox('warn', `Crawl #${id} is ${crawl.status}`, `${NF.format(crawl.pages_done || 0)} pages crawled, ${NF.format(crawl.queued || 0)} URLs waiting. Findings appear when the crawl finishes.`,
+      h('div', { class: 'row mt-8' }, btn('Resume', { kind: 'primary', size: 'sm', iconName: 'play', onClick: async () => { await POST(`/crawls/${id}/resume`); toast('Resuming', { type: 'info' }); setTimeout(load, 500); } }),
+        btn('Finish with what we have', { size: 'sm', onClick: async () => { await POST(`/crawls/${id}/cancel`); toast('Running the audit on the pages crawled so far', { type: 'info' }); setTimeout(load, 1500); } }))) : null;
     const st = crawl.settings || {};
     mount(root,
       pageHead(`Crawl #${id}`, h('span', null, site ? h('a', { href: `#/sites/${site.id}` }, site.name || site.host) : null, site ? ' · ' : '', crawl.start_url), [
@@ -3101,6 +3110,8 @@ const AUTOMATION_STEPS = [
   { id: 'link_monitor', label: 'Check monitored links', desc: 'Free: confirms known linking pages still link to you' },
   { id: 'alerts', label: 'Check alerts', desc: 'Records rank drops, score drops, lost links and AI visibility changes' },
   { id: 'client_report', label: 'Save client reports', desc: 'Writes an HTML progress report for each client of this site' },
+  { id: 'brand_mentions', label: 'Scan brand mentions', desc: 'Searches the web for your brand via DataForSEO or SerpApi (uses your quota)' },
+  { id: 'deliver_report', label: 'Send the site report', desc: 'Emails or posts the digest to your report destinations' },
 ];
 
 async function automationDialog(existing, onSaved) {
@@ -3965,25 +3976,29 @@ async function publishingPanel(siteId, el, ctx) {
   const disc = btn('Disconnect', { size: 'sm', kind: 'ghost', onClick: async () => { if (await confirmDialog('Remove the saved CMS credentials for this site? Change history is kept.', { confirm: 'Disconnect' })) { await DEL(`/cms/${siteId}`); publishingPanel(siteId, el, ctx); } } });
   const t = tabs([
     { id: 'changes', label: 'Changes', render: (p) => cmsChanges(siteId, p) },
-    { id: 'items', label: st.kind === 'shopify' ? 'Products & pages' : 'Posts & pages', render: (p) => cmsItems(siteId, st, p) },
-    ...(st.kind === 'wordpress' ? [{ id: 'draft', label: 'New draft', render: (p) => cmsNewDraft(siteId, p, ctx.query.doc) }] : []),
-  ], ctx.query.doc && st.kind === 'wordpress' ? 'draft' : 'changes', () => {}, { label: 'Publishing' });
-  mount(el, card({ title: `${st.kind === 'shopify' ? 'Shopify' : 'WordPress'} · ${st.base_url}`, sub: st.user ? `Signed in as ${st.user}` : '', actions: h('div', { class: 'row' }, test, disc), body: null }), h('div', { class: 'mt-16' }, t.el || t));
+    { id: 'items', label: st.kind === 'shopify' ? 'Products & pages' : st.kind === 'webflow' ? 'CMS items' : 'Posts & pages', render: (p) => cmsItems(siteId, st, p) },
+    ...(st.kind === 'wordpress' || st.kind === 'ghost' ? [{ id: 'draft', label: 'New draft', render: (p) => cmsNewDraft(siteId, p, ctx.query.doc, st.kind) }] : []),
+  ], ctx.query.doc && (st.kind === 'wordpress' || st.kind === 'ghost') ? 'draft' : 'changes', () => {}, { label: 'Publishing' });
+  mount(el, card({ title: `${{ shopify: 'Shopify', ghost: 'Ghost', webflow: 'Webflow' }[st.kind] || 'WordPress'} · ${st.base_url}`, sub: st.user ? `Signed in as ${st.user}` : '', actions: h('div', { class: 'row' }, test, disc), body: null }), h('div', { class: 'mt-16' }, t.el || t));
 }
 
 function cmsConnectCard(siteId, done) {
-  const kind = select([{ value: 'wordpress', label: 'WordPress' }, { value: 'shopify', label: 'Shopify' }], 'wordpress', { 'aria-label': 'Platform' });
+  const kind = select([{ value: 'wordpress', label: 'WordPress' }, { value: 'shopify', label: 'Shopify' }, { value: 'ghost', label: 'Ghost' }, { value: 'webflow', label: 'Webflow' }], 'wordpress', { 'aria-label': 'Platform' });
   const base = input({ placeholder: 'https://blog.example.com', 'aria-label': 'Site address' });
   const user = input({ placeholder: 'WordPress username', 'aria-label': 'Username', autocomplete: 'off' });
   const secret = input({ type: 'password', placeholder: 'Application password', 'aria-label': 'Secret', autocomplete: 'new-password' });
   const help = h('div', { class: 'small muted' });
   const sync = () => {
-    const wp = kind.value === 'wordpress';
+    const k = kind.value; const wp = k === 'wordpress';
     user.parentElement.hidden = !wp;
-    base.placeholder = wp ? 'https://blog.example.com' : 'your-store.myshopify.com';
-    secret.placeholder = wp ? 'Application password' : 'Admin API access token';
-    help.textContent = wp ? 'In WordPress go to Users → Profile → Application Passwords, add one named “HEO” and paste it here. Use an Editor account, not an administrator, where you can.'
-      : 'In Shopify admin go to Settings → Apps → Develop apps, create an app with read/write products and content scopes, install it and paste the Admin API access token.';
+    base.placeholder = { wordpress: 'https://blog.example.com', shopify: 'your-store.myshopify.com', ghost: 'https://your-ghost-site.example', webflow: 'Webflow site ID' }[k];
+    secret.placeholder = { wordpress: 'Application password', shopify: 'Admin API access token', ghost: 'Admin API key (id:secret)', webflow: 'Site API token' }[k];
+    help.textContent = {
+      wordpress: 'In WordPress go to Users → Profile → Application Passwords, add one named “HEO” and paste it here. Use an Editor account, not an administrator, where you can.',
+      shopify: 'In Shopify admin go to Settings → Apps → Develop apps, create an app with read/write products and content scopes, install it and paste the Admin API access token.',
+      ghost: 'In Ghost Admin go to Settings → Integrations → Add custom integration named “HEO” and paste its Admin API key. HEO can edit titles, content, excerpts, meta title/description and slugs, and create draft posts.',
+      webflow: 'In Webflow open Site settings → Apps & integrations → API access, generate a token with CMS read and write access, and paste it with the Site ID (Site settings → General). HEO edits text fields of CMS items; changes go live when you publish them here.',
+    }[k];
   };
   const save = btn('Connect', { kind: 'primary', iconName: 'link' });
   save.addEventListener('click', () => runBusy(save, async () => {
@@ -4034,11 +4049,12 @@ function cmsChanges(siteId, p) {
 }
 
 function cmsItems(siteId, st, p) {
-  const types = st.kind === 'shopify' ? [{ value: 'product', label: 'Products' }, { value: 'page', label: 'Pages' }] : [{ value: 'post', label: 'Posts' }, { value: 'page', label: 'Pages' }];
+  const types = st.kind === 'shopify' ? [{ value: 'product', label: 'Products' }, { value: 'page', label: 'Pages' }] : st.kind === 'webflow' ? [{ value: '', label: 'Loading collections…' }] : [{ value: 'post', label: 'Posts' }, { value: 'page', label: 'Pages' }];
   const ty = select(types, types[0].value, { 'aria-label': 'Type', style: { width: 'auto' } });
+  let typesFilled = st.kind !== 'webflow';
   const search = input({ placeholder: 'Search…', 'aria-label': 'Search' });
   const listEl = h('div'); const editor = h('div', { class: 'mt-16' });
-  const load = () => asyncSection(listEl, () => GET(`/cms/${siteId}/items${qs({ type: ty.value, search: search.value.trim() || undefined })}`), (r) => r.items.length ? dataTable([
+  const load = () => asyncSection(listEl, async () => { const r = await GET(`/cms/${siteId}/items${qs({ type: ty.value || undefined, search: search.value.trim() || undefined })}`); if (!typesFilled && r.types) { mount(ty, r.types.map((x) => h('option', { value: x.value, selected: x.value === r.item_type }, x.label))); typesFilled = true; } return r; }, (r) => r.items.length ? dataTable([
     { key: 'title', label: 'Title', render: (i) => h('a', { href: '#', class: 'cell-main', onclick: (e) => { e.preventDefault(); edit(i.id); } }, i.title || '(untitled)') },
     { key: 'status', label: 'Status', render: (i) => badge(i.status, 'neutral') },
     { key: 'modified', label: 'Modified', render: (i) => fmt.time(i.modified) },
@@ -4066,7 +4082,7 @@ function cmsItems(siteId, st, p) {
   load();
 }
 
-function cmsNewDraft(siteId, p, docId) {
+function cmsNewDraft(siteId, p, docId, kind = 'wordpress') {
   const title = input({ placeholder: 'Post title', 'aria-label': 'Title' });
   const body = textarea({ rows: 16, placeholder: 'Markdown. HEO converts it to HTML when it creates the WordPress draft.', 'aria-label': 'Content' });
   if (docId) GET(`/content/docs/${docId}`).then((d) => { title.value = (d.title || '').replace(/^Draft: /, ''); body.value = d.body || ''; }).catch(() => {});
@@ -4074,9 +4090,9 @@ function cmsNewDraft(siteId, p, docId) {
   propose.addEventListener('click', () => runBusy(propose, async () => {
     if (!title.value.trim() || !body.value.trim()) { toast('Add a title and content', { type: 'error' }); return; }
     const c = await POST('/cms/changes', { site_id: siteId, field: 'new_draft', title: title.value.trim(), value: body.value });
-    toast(`Change #${c.id} proposed. Publishing it creates an unpublished WordPress draft.`, { type: 'success', timeout: 7000 });
+    toast(`Change #${c.id} proposed. Publishing it creates an unpublished ${kind === 'ghost' ? 'Ghost' : 'WordPress'} draft.`, { type: 'success', timeout: 7000 });
   }));
-  append(p, card({ title: 'New WordPress draft', sub: 'Publishing this change creates a draft post in WordPress; it does not go live until you publish it there.', body: h('div', { class: 'stack-sm' }, field('Title', title), body, h('div', null, propose)) }));
+  append(p, card({ title: `New ${kind === 'ghost' ? 'Ghost' : 'WordPress'} draft`, sub: `Publishing this change creates a draft post in ${kind === 'ghost' ? 'Ghost' : 'WordPress'}; it does not go live until you publish it there.`, body: h('div', { class: 'stack-sm' }, field('Title', title), body, h('div', null, propose)) }));
 }
 
 /* Agent Hub (stage 4) ------------------------------------------------------ */
@@ -4303,4 +4319,75 @@ function pluginCard(pl, reload) {
   return card({ title: `${pl.name} ${pl.version}`, sub: `${pl.description}${pl.author ? ` · by ${pl.author}` : ''}`, actions: h('div', { class: 'row' }, ...(pl.permissions || []).map((p) => badge(p, p === 'write' ? 'warn' : 'neutral')), toggle, rm),
     body: h('div', null, pl.agent_instructions ? h('details', null, h('summary', { class: 'small muted' }, 'Agent instructions'), h('div', { class: 'small', style: { whiteSpace: 'pre-wrap' } }, pl.agent_instructions)) : null,
       (pl.playbooks || []).length ? h('div', { class: 'small muted' }, `Playbooks: ${pl.playbooks.map((p) => p.title).join(', ')}`) : null, ...wfs, runOut) });
+}
+
+/* Brand mentions (stage 5) ---------------------------------------------------- */
+
+async function pageMentions(ctx) {
+  append(ctx.root, pageHead('Brand Mentions', 'Pages on the web that name your brand, from Google results through DataForSEO or SerpApi. HEO checks which already link to you; the rest are the easiest links to earn with a friendly note.'));
+  const area = h('div'); ctx.root.appendChild(area);
+  await withSitePicker(area, ctx, (siteId, body) => { clear(body); mentionsPanel(siteId, body); });
+}
+
+function mentionsPanel(siteId, el) {
+  const scan = btn('Scan now', { kind: 'primary', iconName: 'search' });
+  const only = switchEl('Only unlinked', false);
+  const out = h('div', { class: 'mt-16' });
+  scan.addEventListener('click', () => runBusy(scan, async () => { const r = await POST('/mentions/scan', { site_id: siteId }); toast(`${r.results_seen} results, ${r.new_mentions} new, ${r.links_checked} pages checked`, { type: 'success', timeout: 6000 }); load(); }));
+  only.input.addEventListener('change', () => load());
+  append(el, card({ body: h('div', { class: 'row', style: { flexWrap: 'wrap' } }, scan, only, h('span', { class: 'small muted' }, 'Uses your DataForSEO or SerpApi quota. Searches the brand name and aliases set on the site, excluding your own domain.')) }), out);
+  const load = () => asyncSection(out, () => GET(`/mentions${qs({ site_id: siteId, unlinked: only.input.checked ? 1 : undefined })}`), (v) => h('div', { class: 'stack' },
+    h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))' } },
+      kpiCard({ label: 'Mentions', value: NF.format(v.total), iconName: 'search' }), kpiCard({ label: 'Link to you', value: NF.format(v.linked), iconName: 'link' }), kpiCard({ label: 'Unlinked', value: NF.format(v.unlinked), iconName: 'zap', foot: 'Outreach opportunities' })),
+    card({ flush: true, body: v.items.length ? dataTable([
+      { key: 'title', label: 'Page', render: (m) => h('div', null, h('a', { href: m.url, target: '_blank', rel: 'noopener noreferrer', class: 'cell-main' }, m.title || m.url), h('div', { class: 'small muted' }, m.snippet || '')) },
+      { key: 'domain', label: 'Domain' },
+      { key: 'links_to_site', label: 'Links to you', render: (m) => (m.links_to_site == null ? h('span', { class: 'faint' }, 'not checked') : m.links_to_site ? badge('yes', 'ok') : badge('no', 'warn')) },
+      { key: 'first_seen', label: 'First seen', render: (m) => fmt.time(m.first_seen) },
+      { key: 'x', label: '', sortable: false, render: (m) => (m.links_to_site === false ? btn('Draft note', { size: 'xs', onClick: () => go(`#/content?site=${siteId}&tab=write`) }) : '') },
+    ], v.items, { filterPlaceholder: 'Filter mentions…', label: 'Mentions' }) : empty({ iconName: 'search', title: 'No mentions stored yet', text: 'Connect DataForSEO or SerpApi under Integrations, set the brand name on the site, then scan.', compact: true }) }),
+    h('div', { class: 'small muted' }, v.note)));
+  load();
+}
+
+/* Report delivery -------------------------------------------------------------- */
+
+async function pageDelivery(ctx) {
+  append(ctx.root, pageHead('Report Delivery', 'Send alerts and site reports to your own inbox or team chat. Add the “Check alerts” and “Send the site report” steps to an automation to get them on a schedule.'));
+  const listEl = h('div'); const formEl = h('div', { class: 'mt-16' }); const sendEl = h('div', { class: 'mt-16' });
+  append(ctx.root, listEl, formEl, sendEl);
+  const load = () => asyncSection(listEl, () => GET('/deliveries'), (rows) => card({ title: 'Destinations', flush: true, body: rows.length ? dataTable([
+    { key: 'name', label: 'Name', render: (d) => h('span', { class: 'cell-main' }, d.name) },
+    { key: 'kind', label: 'Type', render: (d) => badge(d.kind, 'neutral') },
+    { key: 'target', label: 'Goes to', render: (d) => h('span', { class: 'small' }, d.target) },
+    { key: 'events', label: 'Sends', render: (d) => (d.events || []).join(', ') },
+    { key: 'last_status', label: 'Last result', render: (d) => (d.last_status ? (d.last_status === 'ok' ? badge('ok', 'ok') : h('span', { class: 'small text-bad' }, d.last_status)) : h('span', { class: 'faint' }, '—')) },
+    { key: 'x', label: '', sortable: false, render: (d) => h('div', { class: 'row' },
+      btn('Test', { size: 'xs', onClick: async () => { const r = await POST(`/deliveries/${d.id}/test`, {}); toast(r.message, { type: r.ok ? 'success' : 'error', timeout: 8000 }); load(); } }),
+      btn('', { size: 'xs', kind: 'ghost', iconName: 'trash', ariaLabel: 'Remove destination', onClick: async () => { if (await confirmDialog(`Remove “${d.name}”?`)) { await DEL(`/deliveries/${d.id}`); load(); } } })) },
+  ], rows, { filter: false, label: 'Destinations' }) : empty({ iconName: 'mail', title: 'No destinations yet', text: 'Add a webhook (Slack, Discord, Teams) or an email address below.', compact: true }) }));
+  // form
+  const kind = select([{ value: 'webhook', label: 'Webhook (Slack, Discord, Teams, any URL)' }, { value: 'email', label: 'Email (your SMTP server)' }], 'webhook', { 'aria-label': 'Type' });
+  const name = input({ placeholder: 'e.g. Team Slack' });
+  const url = input({ type: 'password', placeholder: 'https://hooks.slack.com/services/…', autocomplete: 'off' });
+  const format = select(['slack', 'discord', 'teams', 'generic'].map((x) => ({ value: x, label: x })), 'slack', { 'aria-label': 'Format' });
+  const to = input({ placeholder: 'you@example.com' }); const host = input({ placeholder: 'smtp.example.com' }); const port = input({ type: 'number', value: 587 });
+  const user = input({ placeholder: 'SMTP username', autocomplete: 'off' }); const pass = input({ type: 'password', placeholder: 'SMTP password or app password', autocomplete: 'new-password' }); const from = input({ placeholder: 'reports@example.com' });
+  const tls = select([{ value: 'starttls', label: 'STARTTLS (587)' }, { value: 'tls', label: 'TLS (465)' }], 'starttls', { 'aria-label': 'Encryption' });
+  const evAlerts = switchEl('Alerts', true); const evReports = switchEl('Reports', true);
+  const hook = h('div', { class: 'grid g-2' }, field('Webhook URL', url, { hint: 'Kept encrypted; only the host is shown afterwards.' }), field('Format', format));
+  const mail = h('div', { class: 'grid g-2', hidden: true }, field('Send to', to), field('From', from), field('SMTP server', host), field('Port', port), field('Username', user), field('Password', pass), field('Encryption', tls));
+  kind.addEventListener('change', () => { hook.hidden = kind.value !== 'webhook'; mail.hidden = kind.value !== 'email'; });
+  const save = btn('Add destination', { kind: 'primary', iconName: 'plus' });
+  save.addEventListener('click', () => runBusy(save, async () => {
+    const events = [evAlerts.input.checked ? 'alerts' : null, evReports.input.checked ? 'reports' : null].filter(Boolean);
+    const b = kind.value === 'webhook' ? { kind: 'webhook', name: name.value.trim() || 'Webhook', url: url.value.trim(), format: format.value, events }
+      : { kind: 'email', name: name.value.trim() || 'Email', to: to.value.trim(), from: from.value.trim(), smtp_host: host.value.trim(), smtp_port: Number(port.value) || 587, username: user.value.trim(), password: pass.value, tls: tls.value, events };
+    await POST('/deliveries', b); url.value = ''; pass.value = ''; toast('Destination added. Press Test to check it.', { type: 'success' }); load();
+  }));
+  mount(formEl, card({ title: 'Add a destination', body: h('div', { class: 'stack-sm' }, h('div', { class: 'grid g-2' }, field('Type', kind), field('Name', name)), hook, mail, h('div', { class: 'row' }, evAlerts, evReports), h('div', null, save)) }));
+  const area = h('div');
+  mount(sendEl, card({ title: 'Send a report now', body: area }));
+  withSitePicker(area, ctx, (siteId, body) => { mount(body, btn('Send site report', { iconName: 'mail', onClick: async () => { const r = await POST('/deliveries/send-report', { site_id: siteId }); toast(`Sent to ${r.sent} destination(s)${r.failed.length ? `; ${r.failed.length} failed` : ''}`, { type: r.failed.length ? 'error' : 'success', timeout: 7000 }); load(); } })); });
+  load();
 }

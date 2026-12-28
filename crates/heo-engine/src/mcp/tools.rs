@@ -128,6 +128,14 @@ pub static TOOLS: &[Tool] = &[
     Tool { name: "alerts_list", title: "Alerts", description: "Recorded alerts, newest first.", read_only: true, destructive: false,
         schema: || obj(json!({"site_id":{"type":"integer"},"unread":{"type":"boolean"}}), &[]) },
     Tool { name: "plugins_list", title: "Plugins", description: "Installed plugins with their workflows, permissions and whether they are enabled.", read_only: true, destructive: false, schema: none },
+    Tool { name: "seo_crawl_pause", title: "Pause crawl", description: "Pause a running crawl; unfetched URLs are saved so it can resume later, even after HEO restarts.", read_only: false, destructive: false, schema: crawl_only },
+    Tool { name: "seo_crawl_resume", title: "Resume crawl", description: "Resume a paused crawl in the background (check progress with seo_get_findings or the crawl list).", read_only: false, destructive: false, schema: crawl_only },
+    Tool { name: "brand_mentions_scan", title: "Scan brand mentions", description: "Search Google (via DataForSEO or SerpApi, paid) for pages naming the brand outside the site, store them and check which already link to the site.", read_only: false, destructive: false,
+        schema: || obj(json!({"site_id":{"type":"integer"},"queries":{"type":"array","items":{"type":"string"}},"location":{"type":"string"},"check_links":{"type":"boolean","default":true}}), &["site_id"]) },
+    Tool { name: "brand_mentions_list", title: "Brand mentions", description: "Stored brand mentions with whether each page links to the site; unlinked mentions are outreach opportunities.", read_only: true, destructive: false,
+        schema: || obj(json!({"site_id":{"type":"integer"},"unlinked_only":{"type":"boolean"}}), &["site_id"]) },
+    Tool { name: "delivery_list", title: "Report destinations", description: "Email and webhook destinations the user set up for alerts and reports (no secrets).", read_only: true, destructive: false, schema: none },
+    Tool { name: "delivery_send_report", title: "Send site report", description: "Send the site digest (health, rankings, AI visibility, new alerts, top actions) to the user's own configured report destinations.", read_only: false, destructive: false, schema: site_only },
     Tool { name: "mcp_list_external_tools", title: "External MCP tools", description: "Tools of external MCP servers that the user chose to expose through HEO.", read_only: true, destructive: false, schema: none },
 ];
 
@@ -283,6 +291,12 @@ pub async fn call(app: &App, name: &str, a: &Value, progress: Option<&(dyn Fn(f6
         "alerts_check" => app.check_alerts(i(a, "site_id")?)?,
         "alerts_list" => json!(app.list_alerts(a["site_id"].as_i64(), a["unread"] == true)?),
         "plugins_list" => json!(app.list_plugins()?.into_iter().map(|p| json!({"id": p["id"], "name": p["name"], "version": p["version"], "description": p["description"], "enabled": p["enabled"], "permissions": p["permissions"], "workflows": p["workflows"].as_array().map(|w| w.iter().map(|x| json!({"tool": format!("plugin__{}__{}", p["id"].as_str().unwrap_or(""), x["id"].as_str().unwrap_or("")), "description": x["description"]})).collect::<Vec<_>>())})).collect::<Vec<_>>()),
+        "seo_crawl_pause" => app.pause_crawl(i(a, "crawl_id")?)?,
+        "seo_crawl_resume" => app.resume_crawl(i(a, "crawl_id")?)?,
+        "brand_mentions_scan" => app.scan_mentions(a).await?,
+        "brand_mentions_list" => { let mut v = app.list_mentions(i(a, "site_id")?, a["unlinked_only"] == true)?; if let Some(r) = v["items"].as_array_mut() { r.truncate(200); } v }
+        "delivery_list" => json!(app.list_deliveries()?),
+        "delivery_send_report" => { let (s, t, h) = app.site_digest(i(a, "site_id")?)?; app.deliver("reports", &s, &t, Some(&h), &json!({"site_id": a["site_id"]})).await? }
         _ => bail!("unknown tool {name}"),
     })
 }

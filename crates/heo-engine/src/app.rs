@@ -163,7 +163,32 @@ impl App {
         tokio::spawn(async move { let _ = crawl::run(app, id).await; });
         self.get_crawl(id)
     }
+    /// Pause a running crawl: the unfetched URLs are saved so it can resume later, even after a restart.
+    pub fn pause_crawl(&self, id: i64) -> Result<Value> {
+        let n = self.db.exec("UPDATE crawls SET status='pausing' WHERE id=?1 AND status IN ('running','queued')", [id])?;
+        if n == 0 { return Err(bad("only a running crawl can be paused")); }
+        self.cancel_flag(id).store(true, std::sync::atomic::Ordering::Relaxed);
+        Ok(json!({"ok": true, "status": "pausing"}))
+    }
+    pub fn resume_crawl(&self, id: i64) -> Result<Value> {
+        let c = self.get_crawl(id)?;
+        if c["status"] != "paused" { return Err(bad("only a paused crawl can be resumed")); }
+        self.cancels.lock().remove(&id);
+        self.db.exec("UPDATE crawls SET status='running' WHERE id=?1", [id])?;
+        let app = self.clone();
+        tokio::spawn(async move { let _ = crawl::run(app, id).await; });
+        self.get_crawl(id)
+    }
+    /// Finish a paused crawl without fetching more: runs the audit on the pages already crawled.
     pub fn cancel_crawl(&self, id: i64) -> Result<Value> {
+        if self.db.row("SELECT status FROM crawls WHERE id=?1", [id])?.map(|r| r["status"] == "paused").unwrap_or(false) {
+            self.db.exec("DELETE FROM crawl_frontier WHERE crawl_id=?1", [id])?;
+            self.db.exec("UPDATE crawls SET status='running' WHERE id=?1", [id])?;
+            self.cancel_flag(id).store(true, std::sync::atomic::Ordering::Relaxed);
+            let app = self.clone();
+            tokio::spawn(async move { let _ = crawl::run(app, id).await; });
+            return Ok(json!({"ok": true}));
+        }
         self.cancel_flag(id).store(true, std::sync::atomic::Ordering::Relaxed);
         Ok(json!({"ok":true}))
     }

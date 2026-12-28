@@ -3,7 +3,7 @@ use crate::app::{bad, not_found, App};
 use anyhow::Result;
 use serde_json::{json, Value};
 
-pub const STEPS: &[&str] = &["crawl", "audit_report", "llms", "ai_access", "visibility", "rank_check", "cwv", "keyword_data", "backlinks", "link_monitor", "alerts", "client_report"];
+pub const STEPS: &[&str] = &["crawl", "audit_report", "llms", "ai_access", "visibility", "rank_check", "cwv", "keyword_data", "backlinks", "link_monitor", "alerts", "client_report", "brand_mentions", "deliver_report"];
 
 fn next_at(hours: i64) -> String { (chrono::Utc::now() + chrono::Duration::hours(hours.max(1))).to_rfc3339_opts(chrono::SecondsFormat::Secs, true) }
 
@@ -98,7 +98,19 @@ async fn execute(app: App, id: i64, run_id: i64) {
                 }
                 "keyword_data" => { let v = app.keyword_data(&json!({"site_id": site_id})).await?; Ok(format!("Updated volume/CPC for {} keywords", v["updated"])) }
                 "backlinks" => { let v = app.backlinks_refresh(&json!({"site_id": site_id})).await?; Ok(format!("Saved {} backlinks; new {}, lost {}", v["items_saved"], v["new_since_last"], v["lost_since_last"])) }
-                "alerts" => { let v = app.check_alerts(site_id)?; let n = v["new_alerts"].as_array().map(|a| a.len()).unwrap_or(0); Ok(format!("{n} new alerts")) }
+                "alerts" => {
+                    let v = app.check_alerts(site_id)?; let list = v["new_alerts"].as_array().cloned().unwrap_or_default();
+                    let mut msg = format!("{} new alerts", list.len());
+                    if !list.is_empty() {
+                        let name = app.site(site_id)?["name"].as_str().unwrap_or("site").to_string();
+                        let text = list.iter().map(|a| format!("- [{}] {}", a["severity"].as_str().unwrap_or(""), a["message"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("\n");
+                        let d = app.deliver("alerts", &format!("HEO alerts: {name}"), &text, None, &json!({"site_id": site_id, "alerts": list})).await?;
+                        msg.push_str(&format!("; delivered to {} destination(s)", d["sent"]));
+                    }
+                    Ok(msg)
+                }
+                "brand_mentions" => { let v = app.scan_mentions(&json!({"site_id": site_id})).await?; Ok(format!("Brand mentions: {} results, {} new, {} pages checked for links", v["results_seen"], v["new_mentions"], v["links_checked"])) }
+                "deliver_report" => { let (subj, text, html) = app.site_digest(site_id)?; let d = app.deliver("reports", &subj, &text, Some(&html), &json!({"site_id": site_id})).await?; Ok(format!("Report delivered to {} destination(s){}", d["sent"], if d["failed"].as_array().map(|a| a.is_empty()).unwrap_or(true) { String::new() } else { format!("; failed: {}", d["failed"]) })) }
                 "client_report" => {
                     let dir = app.data_dir.join("reports"); std::fs::create_dir_all(&dir)?;
                     let mut n = 0;
