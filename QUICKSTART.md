@@ -29,6 +29,12 @@
 16. **Brand mentions**: set the brand name on the site, connect DataForSEO or SerpApi, then Brand Mentions → Scan now.
 17. **Automate**: Automations → steps + "every N hours". They run while HEO is open (`heo app` or `heo serve`).
 
+18. **Local SEO**: Local SEO → Add location (address, phone, page, hours) → Schema for the JSON-LD → Run local audit.
+19. **Team**: Team → Add user with a role, then run `heo serve --bind 0.0.0.0` behind HTTPS; teammates get a sign-in page.
+20. **Pick a model**: AI Providers → Change (or Refresh models while adding) loads the provider's live model list.
+
+Windows install: run `heo-setup.exe` (per user, no admin). Uninstall from Settings › Apps; your data is kept.
+
 Data lives in your OS data folder under `HEO` (Windows: `%APPDATA%\HEO`), or `--data-dir` / `HEO_DATA_DIR`.
 Local dev sites (localhost, 192.168.x.x) are blocked by default; enable "allow private" in Settings, per crawl, or use `--local` on the CLI.
 Behind a company proxy that inspects TLS, set `HEO_CA_BUNDLE` to your company's PEM bundle.

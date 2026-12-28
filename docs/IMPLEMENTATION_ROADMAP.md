@@ -74,15 +74,24 @@ Legend: ✅ works and tested · 🧪 works, tested only against local test serve
 | Webflow publishing (CMS item text fields, live updates, rollback) | 🔌 | Built on the Data API v2; not tested against a real site |
 | Screens: Brand Mentions, Report Delivery; pause/resume buttons; Ghost and Webflow in Publishing | 🧪 | |
 
+## Stage 6 (0.6.0, delivered)
+| Feature | Status | Notes |
+|---|---|---|
+| UI bug fix: every screen added in 0.3–0.5 (Content Studio, Backlinks, Publishing, Agent Hub, Clients, Alerts, Plugins, Mentions, Delivery) failed with "append is not defined" | ✅ | Code had been added outside the UI module. All 35 screens and two dialogs now pass an automated test in headless Chrome, dark and light |
+| Fixed: "[object Object]" in MCP Hub client config; time labels in six places; Agent Hub and Compare tab errors | ✅ | The screen test now fails on broken text |
+| Live AI model lists: Refresh button and model picker (OpenRouter with context and price, OpenAI, Anthropic, Gemini, Ollama, OpenAI-compatible, Perplexity list) | ✅ / 🔌 | Tested against a local fake OpenRouter-style endpoint |
+| Native Windows window (WebView2 via wry/tao), Edge app-window fallback | 🧪 | Cross-compiled; not yet run on real Windows |
+| Windows installer `heo-setup.exe` (per user, no admin; Start menu, desktop shortcut, Settings › Apps entry, PATH, uninstaller that keeps your data) | 🧪 | Cross-compiled; not yet run on real Windows. Not code-signed, so SmartScreen warns |
+| Local SEO: locations, LocalBusiness JSON-LD, location-page audit, NAP consistency, review-reply drafts | ✅ | Tested on a local fixture page; Google Business Profile not read |
+| Team server: users, roles (admin/editor/viewer), sign-in, activity log | ✅ | Tested over HTTP and in a real browser; SQLite only |
+| Screens: Local SEO, Team, sign-in; 4 MCP tools; `heo local`, `heo team` | ✅ | e2e 83/83 |
+
 ## Next
-- ⏳ Native window shell (Tauri/wry), signed Windows installer, macOS build
-- ⏳ Local SEO (NAP consistency, LocalBusiness per location, review APIs)
-- ⏳ PostgreSQL backend + users/roles for self-hosted team servers
-- ⏳ Local SEO (NAP consistency, LocalBusiness generator per location, review APIs)
-- ⏳ Visual workflow builder, webhooks, approval gates, notifications
+- ⏳ Code-signed Windows installer, macOS build and notarization
+- ⏳ Google Business Profile and review-platform APIs (need per-business approval)
+- ⏳ PostgreSQL backend for larger team servers; Docker image published
+- ⏳ Visual workflow builder, approval gates, notifications
 - ⏳ Plugin SDK with permission manifests (WASM sandbox)
-- ⏳ PostgreSQL backend + users/roles for self-hosted servers; Docker image published
-- ⏳ Native window shell (Tauri/wry), signed Windows installer, macOS build
 
 ## Known limits
 - No search volume, traffic, backlink or ranking data without a provider — by design, nothing is invented.

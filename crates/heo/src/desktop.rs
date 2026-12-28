@@ -54,3 +54,39 @@ pub async fn run(app: App) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Native window (Windows): HEO in its own WebView2 window, no browser involved. The local server runs on a
+/// background runtime; external links open in the default browser. Falls back to `run` if WebView2 is missing.
+#[cfg(windows)]
+pub fn run_native(app: App) -> anyhow::Result<()> {
+    use tao::{dpi::LogicalSize, event::{Event, WindowEvent}, event_loop::{ControlFlow, EventLoopBuilder}, window::WindowBuilder};
+    let rt = tokio::runtime::Runtime::new()?;
+    let port = app.config.read().api_port;
+    let (listener, addr) = rt.block_on(crate::server::bind_free(&app, "127.0.0.1", port))?;
+    let url = format!("http://127.0.0.1:{}/", addr.port());
+    rt.spawn(crate::server::serve_listener(app.clone(), listener));
+    let event_loop = EventLoopBuilder::new().build();
+    let window = WindowBuilder::new().with_title("HEO — HackerEngineOptimization").with_inner_size(LogicalSize::new(1440.0, 920.0)).with_min_inner_size(LogicalSize::new(900.0, 600.0)).build(&event_loop)?;
+    let mut ctx = wry::WebContext::new(Some(app.data_dir.join("webview")));
+    let origin = url.clone();
+    let built = wry::WebViewBuilder::new_with_web_context(&mut ctx)
+        .with_url(&url)
+        .with_navigation_handler(move |u| { if u.starts_with(&origin) || u.starts_with("about:") || u.starts_with("blob:") || u.starts_with("data:") { true } else { let _ = open::that(&u); false } })
+        .with_new_window_req_handler(|u, _| { let _ = open::that(&u); wry::NewWindowResponse::Deny })
+        .with_devtools(false)
+        .build(&window);
+    let webview = match built {
+        Ok(w) => w,
+        Err(e) => {
+            // No WebView2 runtime: use the Edge/Chrome app window instead.
+            eprintln!("Native window unavailable ({e}); using the browser app window.");
+            drop(window);
+            return rt.block_on(run(app));
+        }
+    };
+    event_loop.run(move |event, _, cf| {
+        *cf = ControlFlow::Wait;
+        let _keep = (&webview, &rt);
+        if let Event::WindowEvent { event: WindowEvent::CloseRequested, .. } = event { *cf = ControlFlow::Exit; }
+    });
+}

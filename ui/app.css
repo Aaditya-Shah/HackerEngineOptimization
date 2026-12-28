@@ -677,3 +677,9 @@ pre.diff .del { background: rgba(255, 69, 58, .16); text-decoration: line-throug
 /* stage 4: plugin drop zone */
 .dropzone { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 28px; border: 2px dashed var(--border); border-radius: 14px; cursor: pointer; text-align: center; transition: background .15s, border-color .15s; }
 .dropzone:hover, .dropzone:focus-visible, .dropzone.over { border-color: var(--accent, #0a84ff); background: var(--surface-2); outline: none; }
+
+/* stage 6: model picker */
+.model-list { max-height: 420px; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+.model-row { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: inherit; text-align: left; cursor: pointer; font: inherit; }
+.model-row:hover, .model-row:focus-visible { background: var(--surface-2); outline: none; }
+.model-row.current { background: var(--surface-3); }

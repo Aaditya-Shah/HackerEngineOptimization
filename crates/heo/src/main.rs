@@ -114,12 +114,41 @@ enum Cmd {
     #[command(subcommand)] Mentions(MentionCmd),
     /// Where alerts and reports are delivered (email, webhooks)
     #[command(subcommand)] Deliver(DeliverCmd),
+    /// Local SEO: business locations, LocalBusiness schema, NAP and location-page audit
+    #[command(subcommand)] Local(LocalCmd),
+    /// Team server: user accounts, roles and the activity log
+    #[command(subcommand)] Team(TeamCmd),
     /// Shell completions (bash, zsh, fish, powershell, elvish)
     Completions { shell: clap_complete::Shell },
 }
 
 #[derive(Subcommand)]
 enum MentionCmd { Scan { #[arg(long)] site: i64, #[arg(long = "query")] queries: Vec<String> }, List { #[arg(long)] site: i64, #[arg(long)] unlinked: bool } }
+#[derive(Subcommand)]
+enum LocalCmd {
+    /// List a site's locations
+    List { #[arg(long)] site: i64 },
+    /// Add a location: heo local add --site 1 --name "Nimbus Notes HQ" --type Organization --street "1 Example St" --city Springfield --postal 00000 --country US --phone "+1 555 010 0000" --page https://example.com/contact --hours "Mo-Fr 09:00-17:00"
+    Add { #[arg(long)] site: i64, #[arg(long)] name: String, #[arg(long = "type")] business_type: Option<String>, #[arg(long)] street: Option<String>, #[arg(long)] city: Option<String>, #[arg(long)] region: Option<String>,
+          #[arg(long)] postal: Option<String>, #[arg(long)] country: Option<String>, #[arg(long)] phone: Option<String>, #[arg(long)] page: Option<String>, #[arg(long = "hours")] hours: Vec<String> },
+    Remove { id: i64 },
+    /// Print LocalBusiness JSON-LD for a location
+    Schema { id: i64 },
+    /// Check location pages and NAP consistency
+    Audit { #[arg(long)] site: i64, #[arg(long, default_value_t = 30)] max_pages: usize },
+}
+#[derive(Subcommand)]
+enum TeamCmd {
+    Users,
+    /// Add a user; the password is read from --password-env so it never lands in shell history
+    AddUser { #[arg(long)] email: String, #[arg(long, default_value = "viewer", value_parser = ["admin", "editor", "viewer"])] role: String, #[arg(long)] name: Option<String>, #[arg(long)] password_env: String },
+    SetRole { id: i64, #[arg(value_parser = ["admin", "editor", "viewer"])] role: String },
+    Disable { id: i64 },
+    Enable { id: i64 },
+    RemoveUser { id: i64 },
+    /// Recent changes made through the server (who, what, when)
+    Activity { #[arg(long, default_value_t = 50)] limit: i64 },
+}
 #[derive(Subcommand)]
 enum DeliverCmd {
     List,
@@ -760,6 +789,37 @@ async fn run(cli: &Cli) -> Result<i32> {
         Cmd::Mentions(m) => match m {
             MentionCmd::Scan { site, queries } => out(cli, &app.scan_mentions(&json!({"site_id": site, "queries": queries})).await?, |v| println!("{} results · {} new mentions · {} pages checked for a link ({})", v["results_seen"], v["new_mentions"], v["links_checked"], v["source"].as_str().unwrap_or(""))),
             MentionCmd::List { site, unlinked } => out(cli, &app.list_mentions(*site, *unlinked)?, |v| { println!("{} mentions · {} link to you · {} do not", v["total"], v["linked"], v["unlinked"]); for i in v["items"].as_array().cloned().unwrap_or_default().iter().take(50) { println!("  {:<8} {}", match i["links_to_site"].as_bool() { Some(true) => "linked", Some(false) => "UNLINKED", None => "?" }, i["url"].as_str().unwrap_or("")); } }),
+        },
+        Cmd::Local(l) => match l {
+            LocalCmd::List { site } => out(cli, &app.list_locations(*site)?, |v| for l in v.as_array().cloned().unwrap_or_default() { println!("#{:<3} {:<28} {:<16} {:<18} {}", l["id"], l["name"].as_str().unwrap_or(""), l["city"].as_str().unwrap_or(""), l["phone"].as_str().unwrap_or(""), l["page_url"].as_str().unwrap_or("")); }),
+            LocalCmd::Add { site, name, business_type, street, city, region, postal, country, phone, page, hours } => {
+                let mut hs = vec![];
+                for h in hours { let (days, t) = h.split_once(' ').ok_or_else(|| anyhow::anyhow!("--hours looks like \"Mo-Fr 09:00-17:00\""))?; let (o, c) = t.split_once('-').ok_or_else(|| anyhow::anyhow!("--hours looks like \"Mo-Fr 09:00-17:00\""))?; hs.push(json!({"days": days, "opens": o, "closes": c})); }
+                out(cli, &app.add_location(&json!({"site_id": site, "name": name, "business_type": business_type, "street": street, "city": city, "region": region, "postal_code": postal, "country": country, "phone": phone, "page_url": page, "hours": hs}))?, |v| println!("Added location #{} {}", v["id"], v["name"].as_str().unwrap_or("")))
+            }
+            LocalCmd::Remove { id } => out(cli, &app.delete_location(*id)?, |_| println!("Removed")),
+            LocalCmd::Schema { id } => out(cli, &app.location_schema(*id)?, |v| { println!("{}", v["html"].as_str().unwrap_or("")); if let Some(m) = v["missing_recommended"].as_array().filter(|m| !m.is_empty()) { eprintln!("Missing recommended: {}", m.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")); } }),
+            LocalCmd::Audit { site, max_pages } => out(cli, &app.local_audit(*site, *max_pages).await?, |v| {
+                println!("Local SEO score {} ({} of {} checks) · {} pages scanned", v["score"], v["checks_passed"], v["checks_total"], v["pages_scanned"]);
+                for l in v["locations"].as_array().cloned().unwrap_or_default() {
+                    println!("\n{}", l["location"]["name"].as_str().unwrap_or(""));
+                    for c in l["checks"].as_array().cloned().unwrap_or_default() { println!("  {} {:<36} {}", match c["ok"].as_bool() { Some(true) => "✔", Some(false) => "✘", None => "·" }, c["label"].as_str().unwrap_or(""), c["detail"].as_str().unwrap_or("")); }
+                }
+                let n = &v["nap"];
+                println!("\nNAP consistency: {}", if n["consistent"] == true { "consistent" } else { "problems found" });
+                for p in n["unknown_phones"].as_array().cloned().unwrap_or_default() { println!("  phone {} on {} page(s) matches no location", p["phone_digits"].as_str().unwrap_or(""), p["page_count"]); }
+                for p in n["schema_conflicts"].as_array().cloned().unwrap_or_default() { println!("  schema phone {} on {}", p["telephone"].as_str().unwrap_or(""), p["url"].as_str().unwrap_or("")); }
+                println!("\n{}", v["score_note"].as_str().unwrap_or(""));
+            }),
+        },
+        Cmd::Team(t) => match t {
+            TeamCmd::Users => out(cli, &app.list_users()?, |v| for u in v.as_array().cloned().unwrap_or_default() { println!("#{:<3} {:<32} {:<7} {}{}", u["id"], u["email"].as_str().unwrap_or(""), u["role"].as_str().unwrap_or(""), u["last_login"].as_str().map(|s| format!("last sign-in {s}")).unwrap_or_else(|| "never signed in".into()), if u["disabled"] == 1 { " · DISABLED" } else { "" }); }),
+            TeamCmd::AddUser { email, role, name, password_env } => { let pw = std::env::var(password_env).map_err(|_| anyhow::anyhow!("environment variable {password_env} is not set"))?; out(cli, &app.add_user(&json!({"email": email, "role": role, "name": name, "password": pw}))?, |v| println!("Added user #{} {} ({})", v["id"], v["email"].as_str().unwrap_or(""), v["role"].as_str().unwrap_or(""))) }
+            TeamCmd::SetRole { id, role } => out(cli, &app.update_user(*id, &json!({"role": role}))?, |v| println!("#{} is now {}", v["id"], v["role"].as_str().unwrap_or(""))),
+            TeamCmd::Disable { id } => out(cli, &app.update_user(*id, &json!({"disabled": true}))?, |_| println!("Disabled and signed out")),
+            TeamCmd::Enable { id } => out(cli, &app.update_user(*id, &json!({"disabled": false}))?, |_| println!("Enabled")),
+            TeamCmd::RemoveUser { id } => out(cli, &app.delete_user(*id)?, |_| println!("Removed")),
+            TeamCmd::Activity { limit } => out(cli, &app.list_activity(*limit, None)?, |v| for a in v.as_array().cloned().unwrap_or_default() { println!("{}  {:<28} {:<6} {:<44} {}", a["at"].as_str().unwrap_or(""), a["actor"].as_str().unwrap_or(""), a["method"].as_str().unwrap_or(""), a["path"].as_str().unwrap_or(""), a["status"]); }),
         },
         Cmd::Deliver(d) => match d {
             DeliverCmd::List => { let v = json!(app.list_deliveries()?); out(cli, &v, |v| for d in v.as_array().unwrap() { println!("#{:<3} {:<20} {:<8} {:<36} {} last: {}", d["id"], d["name"].as_str().unwrap_or(""), d["kind"].as_str().unwrap_or(""), d["target"].as_str().unwrap_or(""), d["events"], d["last_status"].as_str().unwrap_or("—")); }); }

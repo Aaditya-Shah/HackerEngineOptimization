@@ -68,7 +68,9 @@ pub fn router(ctx: Ctx) -> Router {
         .route("/keywords/{id}", delete(|State(c): State<Ctx>, Path(id): Path<i64>| async move { j(c.app.delete_keyword(id)) }))
         .route("/providers", get(|State(c): State<Ctx>| async move { j(c.app.list_providers()) }).post(|State(c): State<Ctx>, Json(b): Json<Value>| async move { j(c.app.create_provider(&b)) }))
         .route("/providers/presets", get(|State(c): State<Ctx>| async move { Json(c.app.presets()) }))
-        .route("/providers/{id}", delete(|State(c): State<Ctx>, Path(id): Path<i64>| async move { j(c.app.delete_provider(id)) }))
+        .route("/providers/{id}", delete(|State(c): State<Ctx>, Path(id): Path<i64>| async move { j(c.app.delete_provider(id)) })
+            .put(|State(c): State<Ctx>, Path(id): Path<i64>, Json(b): Json<Value>| async move { j(c.app.update_provider(id, &b)) }))
+        .route("/providers/models", post(|State(c): State<Ctx>, Json(b): Json<Value>| async move { j(c.app.provider_models(&b).await) }))
         .route("/providers/{id}/test", post(|State(c): State<Ctx>, Path(id): Path<i64>| async move { j(c.app.test_provider(id).await) }))
         .route("/prompts", get(|State(c): State<Ctx>, Query(q): Query<HashMap<String, String>>| async move { j(c.app.list_prompts(q.get("site_id").and_then(|s| s.parse().ok()).unwrap_or(0))) })
             .post(|State(c): State<Ctx>, Json(b): Json<Value>| async move { j(c.app.create_prompts(&b)) }))
@@ -192,6 +194,25 @@ pub fn router(ctx: Ctx) -> Router {
         .route("/cms/changes/{id}/publish", post(|State(c): State<Ctx>, Path(id): Path<i64>, Json(b): Json<Value>| async move {
             if b["confirm"] != true { return j::<Value>(Err(heo_engine::app::bad("publishing needs {\"confirm\": true}"))); }
             j(c.app.cms_publish(id, b["force"] == true).await) }))
+        .route("/auth/status", get(|State(c): State<Ctx>| async move { j(c.app.team_has_users().map(|u| json!({"team": u, "loopback": c.loopback}))) }))
+        .route("/auth/login", post(|State(c): State<Ctx>, Json(b): Json<Value>| async move {
+            let email = b["email"].as_str().unwrap_or("").to_string();
+            let r = c.app.login(&email, b["password"].as_str().unwrap_or(""));
+            c.app.log_activity(&email, "POST", "/api/auth/login", if r.is_ok() { 200 } else { 401 }, "");
+            j(r) }))
+        .route("/auth/logout", post(|State(c): State<Ctx>, headers: HeaderMap| async move { j(c.app.logout(&bearer(&headers))) }))
+        .route("/auth/me", get(|axum::Extension(a): axum::Extension<Actor>| async move { Json(json!({"user": a.0, "role": a.1})) }))
+        .route("/team/users", get(|State(c): State<Ctx>| async move { j(c.app.list_users()) }).post(|State(c): State<Ctx>, Json(b): Json<Value>| async move { j(c.app.add_user(&b)) }))
+        .route("/team/users/{id}", axum::routing::put(|State(c): State<Ctx>, Path(id): Path<i64>, Json(b): Json<Value>| async move { j(c.app.update_user(id, &b)) })
+            .delete(|State(c): State<Ctx>, Path(id): Path<i64>| async move { j(c.app.delete_user(id)) }))
+        .route("/team/activity", get(|State(c): State<Ctx>, Query(q): Query<HashMap<String, String>>| async move { j(c.app.list_activity(qi(&q, "limit").unwrap_or(200), q.get("actor").map(|s| s.as_str()))) }))
+        .route("/sites/{id}/locations", get(|State(c): State<Ctx>, Path(id): Path<i64>| async move { j(c.app.list_locations(id)) }))
+        .route("/sites/{id}/local-audit", post(|State(c): State<Ctx>, Path(id): Path<i64>, Json(b): Json<Value>| async move { j(c.app.local_audit(id, b["max_pages"].as_u64().unwrap_or(30) as usize).await) }))
+        .route("/locations", post(|State(c): State<Ctx>, Json(b): Json<Value>| async move { j(c.app.add_location(&b)) }))
+        .route("/locations/{id}", get(|State(c): State<Ctx>, Path(id): Path<i64>| async move { j(c.app.location(id)) })
+            .put(|State(c): State<Ctx>, Path(id): Path<i64>, Json(b): Json<Value>| async move { j(c.app.update_location(id, &b)) })
+            .delete(|State(c): State<Ctx>, Path(id): Path<i64>| async move { j(c.app.delete_location(id)) }))
+        .route("/locations/{id}/schema", get(|State(c): State<Ctx>, Path(id): Path<i64>| async move { j(c.app.location_schema(id)) }))
         .route("/cms/changes/{id}/rollback", post(|State(c): State<Ctx>, Path(id): Path<i64>, Json(b): Json<Value>| async move {
             if b["confirm"] != true { return j::<Value>(Err(heo_engine::app::bad("rollback needs {\"confirm\": true}"))); }
             j(c.app.cms_rollback(id).await) }));
@@ -221,17 +242,32 @@ async fn guard(State(c): State<Ctx>, req: Request, next: Next) -> Response {
     }
     let path = req.uri().path().to_string();
     if path.starts_with("/api/") || path == "/mcp" {
-        if path == "/api/health" { return next.run(req).await; }
+        if path == "/api/health" || path == "/api/auth/login" || path == "/api/auth/status" { return next.run(req).await; }
         let token = c.app.config.read().api_token.clone();
         let bearer = headers.get(header::AUTHORIZATION).and_then(|h| h.to_str().ok()).and_then(|h| h.strip_prefix("Bearer ")).map(|s| s.trim().to_string());
         let qtok = if path == "/api/events" { req.uri().query().and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("token=")).map(|s| s.to_string())) } else { None };
         let given = bearer.or(qtok).unwrap_or_default();
-        if !ct_eq(given.as_bytes(), token.as_bytes()) {
-            return (StatusCode::UNAUTHORIZED, [(header::WWW_AUTHENTICATE, "Bearer")], Json(json!({"error": "missing or wrong token"}))).into_response();
+        let actor = if ct_eq(given.as_bytes(), token.as_bytes()) { Actor("owner".into(), "admin".into()) }
+            else if let Some((_, email, role)) = c.app.user_for_token(&given) { Actor(email, role) }
+            else { return (StatusCode::UNAUTHORIZED, [(header::WWW_AUTHENTICATE, "Bearer")], Json(json!({"error": "missing or wrong token"}))).into_response(); };
+        let method = req.method().as_str().to_string();
+        if !heo_engine::team::role_allows(&actor.1, &method, &path) {
+            c.app.log_activity(&actor.0, &method, &path, 403, "");
+            return (StatusCode::FORBIDDEN, Json(json!({"error": format!("your role ({}) can't do this; ask an admin", actor.1)}))).into_response();
         }
+        let mut req = req;
+        req.extensions_mut().insert(actor.clone());
+        let resp = next.run(req).await;
+        if method != "GET" && method != "HEAD" { c.app.log_activity(&actor.0, &method, &path, resp.status().as_u16(), ""); }
+        return resp;
     }
     next.run(req).await
 }
+
+#[derive(Clone)]
+pub struct Actor(pub String, pub String);
+
+fn bearer(h: &HeaderMap) -> String { h.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("").trim().to_string() }
 
 fn ct_eq(a: &[u8], b: &[u8]) -> bool { if a.len() != b.len() { return false; } a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0 }
 

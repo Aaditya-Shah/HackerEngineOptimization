@@ -161,5 +161,46 @@ check "ghost: published"             '"meta_title": "Better title"'
 $HEO cms rollback $GC --yes >/dev/null
 OUT=$(curl -s http://127.0.0.1:8767/_ghost)
 check "ghost: rolled back"           '"meta_title": ""'
+# ---- stage 6 ----
+LID=$($HEO local add --site $SITE --name "Nimbus Notes" --type Organization --street "12 Example Lane" --city Springfield --postal 00012 --country US --phone "+1 555 010 4477" --page http://127.0.0.1:8765/contact.html --hours "Mo-Fr 09:00-17:00" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+OUT=$($HEO local schema $LID --json)
+check "local: LocalBusiness schema"  '"openingHoursSpecification"'
+check "local: schema day names"      'Friday'
+LA=$($HEO local audit --site $SITE --max-pages 5 --local --json)
+OUT=$(python3 -c "import json,sys; r=json.load(sys.stdin); print(' '.join(f\"{c['id']}={c['ok']}\" for c in r['locations'][0]['checks'])); print('unknown', [p['phone_digits'] for p in r['nap']['unknown_phones']])" <<<"$LA")
+check "local: phone on page"         ' phone=True'
+check "local: tap-to-call link"      'tel_link=True'
+check "local: schema phone matches"  'schema_phone=True'
+check "local: schema address matches" 'schema_address=True'
+check "local: map link found"        'map=True'
+check "local: hours found"           'hours=True'
+check "local: stale phone flagged"   '15550109999'
+ADMIN_PW='admin-pass-1234' $HEO team add-user --email admin@example.test --role admin --password-env ADMIN_PW >/dev/null
+VIEW_PW='viewer-pass-1234' $HEO team add-user --email viewer@example.test --role viewer --password-env VIEW_PW >/dev/null
+ED_PW='editor-pass-1234' $HEO team add-user --email editor@example.test --role editor --password-env ED_PW >/dev/null
+OUT=$($HEO team users)
+check "team: users listed"           'viewer@example.test'
+$HEO serve --port 8790 >/dev/null 2>&1 & HS=$!; sleep 1.2
+login() { curl -s -X POST -H 'Content-Type: application/json' -d "{\"email\":\"$1\",\"password\":\"$2\"}" http://127.0.0.1:8790/api/auth/login | python3 -c 'import json,sys; print(json.load(sys.stdin).get("token",""))'; }
+OUT=$(curl -s -X POST -H 'Content-Type: application/json' -d '{"email":"viewer@example.test","password":"nope-nope-nope"}' http://127.0.0.1:8790/api/auth/login)
+check "team: wrong password refused" 'wrong email or password'
+VT=$(login viewer@example.test viewer-pass-1234); ET=$(login editor@example.test editor-pass-1234)
+OUT=$(curl -s -H "Authorization: Bearer $VT" http://127.0.0.1:8790/api/sites)
+check "team: viewer can read"        '"host"'
+OUT=$(curl -s -X POST -H "Authorization: Bearer $VT" -H 'Content-Type: application/json' -d '{"url":"http://127.0.0.1:8765/"}' http://127.0.0.1:8790/api/sites)
+check "team: viewer can't write"     "your role (viewer)"
+OUT=$(curl -s -X PUT -H "Authorization: Bearer $ET" -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8790/api/settings)
+check "team: editor can't change settings" "your role (editor)"
+OUT=$(curl -s -X POST -H "Authorization: Bearer $ET" -H 'Content-Type: application/json' -d '{"keywords":["e2e team keyword"],"site_id":'$SITE'}' http://127.0.0.1:8790/api/keywords)
+check "team: editor can add keywords" 'e2e team keyword'
+OUT=$(curl -s -X POST -H "Authorization: Bearer $ET" -H 'Content-Type: application/json' -d '{"confirm":true}' http://127.0.0.1:8790/api/cms/changes/1/publish)
+check "team: editor can't publish"   "your role (editor)"
+curl -s -X POST -H "Authorization: Bearer $VT" http://127.0.0.1:8790/api/auth/logout >/dev/null
+OUT=$(curl -s -H "Authorization: Bearer $VT" http://127.0.0.1:8790/api/sites)
+check "team: signed-out token dead"  'missing or wrong token'
+kill $HS 2>/dev/null
+OUT=$($HEO team activity --json)
+check "team: activity logged"        '"actor": "editor@example.test"'
+check "team: refusals logged"        '"status": 403'
 echo "passed $pass, failed $fail"
 [ "$fail" -eq 0 ]

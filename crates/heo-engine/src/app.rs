@@ -395,6 +395,24 @@ impl App {
         Ok(crate::ai::ProviderCfg { id, name: r["name"].as_str().unwrap_or("").into(), kind: r["kind"].as_str().unwrap_or("").into(), base_url: r["base_url"].as_str().unwrap_or("").into(),
             model: r["model"].as_str().unwrap_or("").into(), api_key: key, web_search: r["web_search"].as_i64().unwrap_or(0) != 0 })
     }
+    /// Live model list: from a saved provider (`provider_id`) or for the add form (`kind`, `base_url?`, `api_key?`).
+    pub async fn provider_models(&self, b: &Value) -> Result<Value> {
+        let (kind, base, key) = if let Some(id) = b["provider_id"].as_i64() { let p = self.provider_cfg(id)?; (p.kind, p.base_url, p.api_key) } else {
+            let kind = s(b, "kind").ok_or_else(|| bad("kind or provider_id is required"))?.to_string();
+            let preset = crate::ai::PRESETS.iter().find(|p| p.kind == kind);
+            let base = s(b, "base_url").filter(|x| !x.is_empty()).map(String::from).or(preset.map(|p| p.base_url.to_string())).ok_or_else(|| bad("base_url is required"))?;
+            (kind, base, s(b, "api_key").filter(|x| !x.is_empty()).map(String::from))
+        };
+        let models = crate::ai::list_models(&kind, &base, key.as_deref()).await.map_err(|e| bad(format!("could not list models: {e}")))?;
+        Ok(json!({"kind": kind, "count": models.len(), "models": models, "fetched_at": crate::now()}))
+    }
+    pub fn update_provider(&self, id: i64, b: &Value) -> Result<Value> {
+        self.provider_cfg(id)?;
+        if let Some(m) = s(b, "model").filter(|m| !m.trim().is_empty()) { self.db.exec("UPDATE providers SET model=?1 WHERE id=?2", rusqlite::params![m.trim(), id])?; }
+        if let Some(n) = s(b, "name").filter(|m| !m.trim().is_empty()) { self.db.exec("UPDATE providers SET name=?1 WHERE id=?2", rusqlite::params![n.trim(), id])?; }
+        if let Some(w) = b["web_search"].as_bool() { self.db.exec("UPDATE providers SET web_search=?1 WHERE id=?2", rusqlite::params![w as i64, id])?; }
+        Ok(self.list_providers()?.into_iter().find(|p| p["id"] == id).unwrap_or(json!({"id": id})))
+    }
     pub async fn test_provider(&self, id: i64) -> Result<Value> {
         let p = self.provider_cfg(id)?;
         match crate::ai::ask(&p, None, "Reply with the single word: ready").await {

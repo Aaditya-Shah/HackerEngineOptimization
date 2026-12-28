@@ -37,6 +37,8 @@ pub mod plugins;
 pub mod alerts;
 pub mod deliver;
 pub mod mentions;
+pub mod local;
+pub mod team;
 
 pub use app::App;
 

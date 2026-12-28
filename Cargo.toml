@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/heo-engine", "crates/heo"]
+members = ["crates/heo-engine", "crates/heo", "crates/heo-setup"]
 
 [profile.release]
 opt-level = 3

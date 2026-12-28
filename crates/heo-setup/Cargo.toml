@@ -1,0 +1,11 @@
+[package]
+name = "heo-setup"
+version = "0.6.0"
+edition = "2021"
+description = "Windows installer for HEO: installs per user (no admin), adds Start menu and desktop shortcuts and an uninstaller."
+
+[[bin]]
+name = "heo-setup"
+path = "src/main.rs"
+
+[dependencies]

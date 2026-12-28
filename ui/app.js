@@ -188,6 +188,9 @@ function normalizeUrl(v) {
  * ========================================================================= */
 
 const ICONS = {
+  users: '<circle cx="9" cy="8.5" r="3.25"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="16.5" cy="9.5" r="2.5"/><path d="M15.5 14.2c2.6-.3 4.5 1.3 5 4.3"/>',
+  lock: '<rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/>',
+  pin: '<path d="M12 21s-6.5-6.2-6.5-11a6.5 6.5 0 0 1 13 0c0 4.8-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.25"/>',
   overview: '<rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="4.5" rx="2"/><rect x="13.5" y="11" width="7" height="9.5" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/>',
   sites: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.4 3.8 5.2 3.8 8.5s-1.2 6.1-3.8 8.5c-2.6-2.4-3.8-5.2-3.8-8.5S9.4 5.9 12 3.5z"/>',
   crawl: '<circle cx="12" cy="12" r="2.5"/><circle cx="5" cy="5.5" r="1.75"/><circle cx="19" cy="5.5" r="1.75"/><circle cx="5" cy="18.5" r="1.75"/><circle cx="19" cy="18.5" r="1.75"/><path d="M6.4 6.9l3.8 3.4M17.6 6.9l-3.8 3.4M6.4 17.1l3.8-3.4M17.6 17.1l-3.8-3.4"/>',
@@ -294,7 +297,7 @@ async function api(method, path, body) {
   if (text) { try { data = JSON.parse(text); } catch { data = text; } }
   if (!res.ok) {
     const msg = (data && typeof data === 'object' && data.error) || (typeof data === 'string' && data.length < 300 && data) || `${res.status} ${res.statusText}`;
-    if (res.status === 401) showTokenBanner('The server rejected the API token.');
+    if (res.status === 401) { const t = getToken(); if (!t || t.startsWith('heou_')) { try { sessionStorage.removeItem('heo-token'); } catch { /* ignore */ } maybeShowLogin('The server rejected the API token.'); } else showTokenBanner('The server rejected the API token.'); }
     throw new ApiError(msg, res.status);
   }
   return data;
@@ -619,6 +622,8 @@ async function asyncSection(el, loader, render, { skeleton } = {}) {
 
 /* ---- Code block with copy ---- */
 function codeBlock(text, { label = 'Code', filename, wrap = false, maxHeight } = {}) {
+  if (text != null && typeof text === 'object') text = JSON.stringify(text, null, 2);
+  text = text == null ? '' : String(text);
   const pre = h('pre', { class: wrap ? 'wrap' : '', tabindex: '0', style: maxHeight ? { maxHeight } : null }, h('code', null, text));
   return h('div', { class: 'code' },
     h('div', { class: 'code-head' }, h('span', null, label),
@@ -698,7 +703,7 @@ function tabs(items, active, onChange, { label = 'Sections' } = {}) {
     clear(panel);
     const t = items.find((x) => x.id === id);
     const out = t.render(panel);
-    if (out instanceof Node) panel.appendChild(out);
+    if (out instanceof Node && out !== panel && !out.contains(panel)) panel.appendChild(out);
     if (user && onChange) onChange(id);
   }
   select(cur, false);
@@ -1047,6 +1052,7 @@ const NAV = [
     { id: 'alerts', label: 'Alerts', icon: 'alert', href: '#/alerts', key: 'q', desc: 'Drops, gains, losses' },
     { id: 'mentions', label: 'Brand Mentions', icon: 'search', href: '#/mentions', key: 'f', desc: 'Who names you, who links' },
     { id: 'delivery', label: 'Report Delivery', icon: 'mail', href: '#/delivery', key: 'd', desc: 'Email and webhooks' },
+    { id: 'local', label: 'Local SEO', icon: 'pin', href: '#/local', key: '1', desc: 'Locations, NAP, schema' },
     { id: 'plugins', label: 'Plugins', icon: 'layers', href: '#/plugins', key: 'z', desc: 'Extensions' },
   ] },
   { group: 'Connect', items: [
@@ -1056,6 +1062,7 @@ const NAV = [
     { id: 'automations', label: 'Automations', icon: 'automations', href: '#/automations', key: 't' },
   ] },
   { group: '', items: [
+    { id: 'team', label: 'Team', icon: 'users', href: '#/team', key: '2' },
     { id: 'settings', label: 'Settings', icon: 'settings', href: '#/settings', key: ',' },
   ] },
 ];
@@ -1096,6 +1103,8 @@ const ROUTES = [
   ['alerts', pageAlerts, 'alerts'],
   ['plugins', pagePlugins, 'plugins'],
   ['mentions', pageMentions, 'mentions'],
+  ['local', pageLocal, 'local'],
+  ['team', pageTeam, 'team'],
   ['delivery', pageDelivery, 'delivery'],
 ];
 
@@ -2817,6 +2826,24 @@ const PROVIDER_KINDS = [
 ];
 const kindLabel = (k) => (PROVIDER_KINDS.find((x) => x.value === k) || { label: k }).label;
 
+/** Pick a provider's model from its live list (fetched on open, refreshable). */
+function modelPicker(p, done) {
+  const search = input({ placeholder: 'Search models…', 'aria-label': 'Search models' });
+  const listEl = h('div', { class: 'model-list' });
+  const info = h('div', { class: 'small muted' });
+  let models = [];
+  const render = () => {
+    const q = search.value.trim().toLowerCase();
+    const shown = models.filter((m) => !q || m.id.toLowerCase().includes(q) || String(m.name || '').toLowerCase().includes(q)).slice(0, 300);
+    mount(listEl, shown.length ? shown.map((m) => h('button', { type: 'button', class: `model-row${m.id === p.model ? ' current' : ''}`, onclick: async () => { await PUT(`/providers/${p.id}`, { model: m.id }); toast(`${p.name} now uses ${m.id}`, { type: 'success' }); dlg.close(); store.getProviders(true); if (done) done(); } },
+      h('span', { class: 'cell-main' }, m.id), h('span', { class: 'small muted' }, [m.name !== m.id ? m.name : null, m.context_length ? `${NF.format(m.context_length)} tokens` : null, m.prompt_price_per_mtok != null ? `$${m.prompt_price_per_mtok}/M in · $${m.completion_price_per_mtok}/M out` : null].filter(Boolean).join(' · ')))) : empty({ title: 'No models match', compact: true }));
+  };
+  const load = async () => { mount(listEl, loading(3)); try { const r = await POST('/providers/models', { provider_id: p.id }); models = r.models; info.textContent = `${r.count} models from ${p.name}, fetched at ${new Date(r.fetched_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`; render(); } catch (err) { mount(listEl, errorBox(err, load)); } };
+  search.addEventListener('input', render);
+  const dlg = modal({ title: `Choose a model for ${p.name}`, wide: true, body: h('div', { class: 'stack-sm' }, h('div', { class: 'row', style: { flexWrap: 'nowrap' } }, search, btn('Refresh', { size: 'sm', iconName: 'refresh', onClick: load })), info, listEl) });
+  load();
+}
+
 async function pageProviders(ctx) {
   const root = ctx.root;
   append(root, pageHead('AI Providers', 'Connect the AI assistants HEO asks during visibility runs. Keys stay on this computer and are never shown again after you save them.'));
@@ -2827,13 +2854,22 @@ async function pageProviders(ctx) {
   const name = input({ placeholder: 'e.g. GPT with web search' });
   const kind = select(PROVIDER_KINDS, 'openai');
   const baseUrl = input({ type: 'url', placeholder: 'Default for this provider' });
-  const model = input({ placeholder: 'e.g. gpt-4o-mini' });
+  const model = input({ placeholder: 'e.g. gpt-4o-mini', list: 'heoModelList' });
+  const modelList = h('datalist', { id: 'heoModelList' });
+  const modelInfo = h('span', { class: 'small muted' });
+  const refreshModels = btn('Refresh models', { size: 'sm', iconName: 'refresh', title: 'Fetch the provider’s current model list' });
   const key = input({ type: 'password', autocomplete: 'new-password', placeholder: 'Paste your API key' });
+  refreshModels.addEventListener('click', () => runBusy(refreshModels, async () => {
+    const r = await POST('/providers/models', { kind: kind.value, base_url: baseUrl.value.trim() || undefined, api_key: key.value || undefined });
+    mount(modelList, r.models.map((m) => h('option', { value: m.id }, [m.name !== m.id ? m.name : null, m.context_length ? `${NF.format(m.context_length)} tokens` : null, m.prompt_price_per_mtok != null ? `$${m.prompt_price_per_mtok}/M in` : null].filter(Boolean).join(' · '))));
+    modelInfo.textContent = `${r.count} models available — start typing in Model to pick one.`;
+    model.focus();
+  }));
   const web = switchEl('Use web search when the provider supports it', false);
   const keyHint = h('span', null, 'Stored locally. HEO never displays it again.');
   const formCard = card({ title: 'Add a provider', id: 'providerForm', body: h('form', { class: 'stack', autocomplete: 'off', onsubmit: (e) => { e.preventDefault(); runBusy(saveBtn, save); } },
     h('div', { class: 'grid g-2' }, field('Name', name, { required: true }), field('Kind', kind)),
-    field('Model', model, { required: true }),
+    field('Model', h('div', { class: 'stack-sm' }, h('div', { class: 'row', style: { flexWrap: 'nowrap' } }, model, refreshModels), modelInfo, modelList), { required: true }),
     field('Base URL', baseUrl, { hint: 'Only needed for OpenAI-compatible servers, proxies or a remote Ollama.' }),
     field('API key', key, { hint: keyHint }),
     web,
@@ -2869,7 +2905,7 @@ async function pageProviders(ctx) {
   function loadList() {
     return asyncSection(listEl, () => store.getProviders(true), (list) => list.length ? dataTable([
       { key: 'name', label: 'Name', render: (p) => h('div', null, h('div', { class: 'cell-main' }, p.name), h('div', { class: 'cell-sub' }, kindLabel(p.kind))) },
-      { key: 'model', label: 'Model', render: (p) => h('code', null, p.model) },
+      { key: 'model', label: 'Model', render: (p) => h('div', { class: 'row', style: { flexWrap: 'nowrap' } }, h('code', null, p.model), btn('Change', { size: 'xs', kind: 'ghost', iconName: 'edit', onClick: () => modelPicker(p, loadList) })) },
       { key: 'has_key', label: 'Key', render: (p) => (p.has_key ? badge('Saved', 'ok') : badge(p.kind === 'ollama' ? 'Not needed' : 'No key', p.kind === 'ollama' ? '' : 'warn')) },
       { key: 'web_search', label: 'Web search', render: (p) => (p.web_search ? badge('On', 'accent') : h('span', { class: 'faint' }, 'Off')) },
       { key: 'base_url', label: 'Base URL', render: (p) => (p.base_url ? h('span', { class: 'small muted break' }, p.base_url) : h('span', { class: 'faint small' }, 'Default')) },
@@ -2932,8 +2968,8 @@ function mcpServerTab(el) {
       c.http_url ? h('div', { class: 'field' }, h('span', { class: 'label' }, 'HTTP endpoint'), codeBlock(c.http_url, { label: 'HTTP', wrap: true })) : null),
     c.token_hint ? alertBox('info', 'Authentication', c.token_hint) : null,
     tabs([
-      { id: 'claude', label: 'Claude Desktop', render: (p) => p.appendChild(c.claude_desktop_json ? codeBlock(c.claude_desktop_json, { label: 'claude_desktop_config.json', filename: 'claude_desktop_config.json' }) : empty({ title: 'Not available', compact: true })) },
-      { id: 'opencode', label: 'OpenCode', render: (p) => p.appendChild(c.opencode_json ? codeBlock(c.opencode_json, { label: 'opencode.json', filename: 'opencode.json' }) : empty({ title: 'Not available', compact: true })) },
+      { id: 'claude', label: 'Claude Desktop', render: (p) => p.appendChild(c.claude_desktop_json ? codeBlock(typeof c.claude_desktop_json === 'string' ? c.claude_desktop_json : JSON.stringify(c.claude_desktop_json, null, 2), { label: 'claude_desktop_config.json', filename: 'claude_desktop_config.json' }) : empty({ title: 'Not available', compact: true })) },
+      { id: 'opencode', label: 'OpenCode', render: (p) => p.appendChild(c.opencode_json ? codeBlock(typeof c.opencode_json === 'string' ? c.opencode_json : JSON.stringify(c.opencode_json, null, 2), { label: 'opencode.json', filename: 'opencode.json' }) : empty({ title: 'Not available', compact: true })) },
     ], 'claude', null, { label: 'Client config' })));
   asyncSection(catEl, () => GET('/mcp/catalog'), (tools) => tools.length ? dataTable([
     { key: 'name', label: 'Tool', render: (t) => h('div', null, h('code', { class: 'cell-main' }, t.name), t.title ? h('div', { class: 'cell-sub' }, t.title) : null) },
@@ -3707,7 +3743,7 @@ function boot() {
   document.addEventListener('keydown', onGlobalKey);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#sidebar').classList.contains('open')) closeSidebar(); });
 
-  if (!getToken()) showTokenBanner('No API token');
+  if (!getToken()) maybeShowLogin('No API token');
 
   // App-wide live notifications (pages add their own handlers via ctx.on).
   bus.on('crawl_done', (ev) => {
@@ -3734,7 +3770,6 @@ function boot() {
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
 else boot();
 
-})();
 
 /* Content Studio (stage 3) ------------------------------------------------ */
 
@@ -3767,8 +3802,8 @@ function contentAnalyzeTab(siteId, p) {
     if (mode.value === 'url') { if (!url.value.trim()) { toast('Enter a URL', { type: 'error' }); return; } b.url = url.value.trim(); } else { if (!text.value.trim()) { toast('Paste some text', { type: 'error' }); return; } b.text = text.value; }
     mount(out, contentReport(await POST('/content/analyze', b)));
   }));
-  append(p, card({ title: 'What to analyse', body: h('div', { class: 'stack-sm' }, h('div', { class: 'row', style: { flexWrap: 'wrap' } }, mode, kw, go), url, text,
-    h('div', { class: 'small muted' }, 'Runs on your computer. Related keywords and questions come from this site’s Keywords list; link ideas come from its latest crawl.')) }), out);
+  append(p, card({ title: 'What to analyse', body: h('div', { class: 'stack-sm' }, h('div', { class: 'row', style: { flexWrap: 'wrap' } }, mode, kw), url, text,
+    h('div', { class: 'row' }, go, h('span', { class: 'small muted' }, 'Runs on your computer. Related keywords and questions come from this site’s Keywords list; link ideas come from its latest crawl.'))) }), out);
 }
 
 function contentReport(r) {
@@ -3800,13 +3835,13 @@ function contentWriteTab(siteId, p) {
   const out = h('div', { class: 'mt-16' });
   asyncSection(p, () => store.getProviders(true), (providers) => {
     if (!providers.length) return card({ body: empty({ iconName: 'providers', title: 'Add an AI provider first', text: 'Writing uses your own OpenAI, Anthropic, Gemini, Ollama or other provider. HEO never writes with a hidden model.', action: btn('AI Providers', { kind: 'primary', href: '#/providers' }) }) });
-    const kind = select([{ value: 'brief', label: 'Content brief' }, { value: 'outline', label: 'Outline' }, { value: 'draft', label: 'Full draft' }, { value: 'rewrite', label: 'Rewrite / improve' }, { value: 'metadata', label: 'Titles & meta descriptions' }, { value: 'faq', label: 'FAQ from text' }, { value: 'marketing_plan', label: '90-day marketing plan' }, { value: 'press_release', label: 'Press release' }, { value: 'pr_pitch', label: 'PR pitch email' }, { value: 'outreach_email', label: 'Outreach email' }, { value: 'social_post', label: 'Social posts' }, { value: 'newsletter', label: 'Newsletter' }], 'brief', { 'aria-label': 'What to write', style: { width: 'auto' } });
+    const kind = select([{ value: 'brief', label: 'Content brief' }, { value: 'outline', label: 'Outline' }, { value: 'draft', label: 'Full draft' }, { value: 'rewrite', label: 'Rewrite / improve' }, { value: 'metadata', label: 'Titles & meta descriptions' }, { value: 'faq', label: 'FAQ from text' }, { value: 'marketing_plan', label: '90-day marketing plan' }, { value: 'press_release', label: 'Press release' }, { value: 'pr_pitch', label: 'PR pitch email' }, { value: 'outreach_email', label: 'Outreach email' }, { value: 'social_post', label: 'Social posts' }, { value: 'newsletter', label: 'Newsletter' }, { value: 'review_reply', label: 'Reply to a customer review' }], 'brief', { 'aria-label': 'What to write', style: { width: 'auto' } });
     const prov = select(providers.map((x) => ({ value: x.id, label: `${x.name} · ${x.model}` })), providers[0].id, { 'aria-label': 'AI provider', style: { width: 'auto' } });
     const kw = input({ placeholder: 'Target keyword', 'aria-label': 'Target keyword' });
     const src = textarea({ rows: 8, placeholder: 'Brief or outline to follow, or the text to rewrite', 'aria-label': 'Source text' });
     const instr = input({ placeholder: 'Extra instruction, e.g. “shorter, for beginners”', 'aria-label': 'Instruction' });
     const pageUrl = input({ placeholder: 'Page URL (for titles & descriptions)', 'aria-label': 'Page URL' });
-    const sync = () => { const k = kind.value; src.parentElement.hidden = !['draft', 'rewrite', 'faq', 'metadata', 'press_release', 'pr_pitch', 'outreach_email', 'social_post', 'newsletter'].includes(k); instr.parentElement.hidden = !['rewrite', 'marketing_plan', 'press_release', 'pr_pitch', 'outreach_email', 'social_post', 'newsletter'].includes(k); pageUrl.parentElement.hidden = k !== 'metadata'; };
+    const sync = () => { const k = kind.value; src.parentElement.hidden = !['draft', 'rewrite', 'faq', 'metadata', 'press_release', 'pr_pitch', 'outreach_email', 'social_post', 'newsletter', 'review_reply'].includes(k); instr.parentElement.hidden = !['rewrite', 'marketing_plan', 'press_release', 'pr_pitch', 'outreach_email', 'social_post', 'newsletter', 'review_reply'].includes(k); pageUrl.parentElement.hidden = k !== 'metadata'; };
     const go = btn('Write', { kind: 'primary', iconName: 'sparkle' });
     go.addEventListener('click', () => runBusy(go, async () => {
       const d = await POST('/content/generate', { kind: kind.value, provider_id: Number(prov.value), site_id: siteId, keyword: kw.value.trim() || undefined, source_text: src.value || undefined, instruction: instr.value.trim() || undefined, url: pageUrl.value.trim() || undefined });
@@ -3830,14 +3865,14 @@ function docView(d, siteId) {
   const html = btn('Copy as HTML', { size: 'sm', iconName: 'copy', onClick: async () => { const r = await POST('/content/html', { markdown: body.value }); copyText(r.html); } });
   const md = btn('Download .md', { size: 'sm', iconName: 'download', onClick: () => saveText(body.value, `${(title.value || 'draft').replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.md`) });
   const pub = btn('Send to Publishing…', { size: 'sm', iconName: 'upload', onClick: () => go(`#/publishing?site=${siteId}&doc=${d.id}`) });
-  return card({ title: `#${d.id} ${d.title}`, sub: meta.ai_generated ? `Written by ${meta.provider} (${meta.model}) · ${fmt.time(meta.generated_at)}` : `Updated ${fmt.time(d.updated_at)}`,
+  return card({ title: `#${d.id} ${d.title}`, sub: meta.ai_generated ? `Written by ${meta.provider} (${meta.model}) · ${fmt.ago(meta.generated_at)}` : `Updated ${fmt.ago(d.updated_at)}`,
     body: h('div', { class: 'stack-sm' },
       meta.ai_generated ? alertBox('warn', 'AI-written draft', 'Check facts, add sources and your own experience before you publish it.') : null,
       d.parsed && d.parsed.titles ? h('div', { class: 'grid g-2' },
         h('div', null, h('div', { class: 'small muted' }, 'Titles'), h('ol', null, d.parsed.titles.map((x) => h('li', null, x, h('span', { class: 'faint small' }, ` ${x.length} chars`))))),
         h('div', null, h('div', { class: 'small muted' }, 'Descriptions'), h('ol', null, (d.parsed.descriptions || []).map((x) => h('li', null, x, h('span', { class: 'faint small' }, ` ${x.length} chars`)))))) : null,
       field('Title', title), body, h('div', { class: 'row', style: { flexWrap: 'wrap' } }, save, html, md, pub),
-      (d.versions || []).length > 1 ? h('details', null, h('summary', { class: 'small muted' }, `${d.versions.length} versions`), h('ul', { class: 'small' }, d.versions.map((v) => h('li', null, `${fmt.time(v.created_at)} · ${v.note} · ${v.chars} chars `, btn('Restore', { size: 'xs', kind: 'ghost', onClick: async () => { const x = await GET(`/content/versions/${v.id}`); body.value = x.body; toast('Loaded into the editor; press Save version to keep it', { type: 'info' }); } }))))) : null) });
+      (d.versions || []).length > 1 ? h('details', null, h('summary', { class: 'small muted' }, `${d.versions.length} versions`), h('ul', { class: 'small' }, d.versions.map((v) => h('li', null, `${fmt.ago(v.created_at)} · ${v.note} · ${v.chars} chars `, btn('Restore', { size: 'xs', kind: 'ghost', onClick: async () => { const x = await GET(`/content/versions/${v.id}`); body.value = x.body; toast('Loaded into the editor; press Save version to keep it', { type: 'info' }); } }))))) : null) });
 }
 
 function contentDocsTab(siteId, p) {
@@ -3904,7 +3939,7 @@ function backlinksOverview(siteId, p) {
           kpiCard({ label: 'Referring domains', value: s.referring_domains == null ? na() : NF.format(s.referring_domains), iconName: 'sites' }),
           kpiCard({ label: 'Broken backlinks', value: s.broken_backlinks == null ? na() : NF.format(s.broken_backlinks), iconName: 'alert' }),
           kpiCard({ label: 'New / lost', value: `${v.new.length} / ${v.lost.length}`, iconName: 'activity', foot: 'Since previous refresh' })),
-        h('div', { class: 'small muted' }, `${v.source}. Fetched ${fmt.time(v.fetched_at)}.`),
+        h('div', { class: 'small muted' }, `${v.source}. Fetched ${fmt.ago(v.fetched_at)}.`),
         v.reclaim.length ? card({ title: `Reclaim ${v.reclaim.length} links to broken pages`, sub: 'Redirect these target URLs to the best live page to win the links back', flush: true, body: dataTable(linkCols.slice(0, 3), v.reclaim, { filter: false, label: 'Links to reclaim' }) }) : null,
         tabsBlock([
           { id: 'all', label: 'All', count: v.backlinks.length, rows: v.backlinks },
@@ -4033,7 +4068,7 @@ function cmsChanges(siteId, p) {
       try { await POST(`/cms/changes/${id}/rollback`, { confirm: true }); toast('Rolled back', { type: 'success' }); } catch (err) { toast(err.message, { type: 'error', timeout: 8000 }); }
       load(); open(id);
     } }) : null;
-    mount(detail, card({ title: `Change #${c.id}: ${c.field} of “${c.item_title}”`, sub: `Proposed by ${c.proposed_by} · ${fmt.time(c.created_at)}${c.published_at ? ` · published ${fmt.time(c.published_at)}` : ''}`, actions: h('div', { class: 'row' }, statusBadge(c.status), rej, rb, pub),
+    mount(detail, card({ title: `Change #${c.id}: ${c.field} of “${c.item_title}”`, sub: `Proposed by ${c.proposed_by} · ${fmt.ago(c.created_at)}${c.published_at ? ` · published ${fmt.ago(c.published_at)}` : ''}`, actions: h('div', { class: 'row' }, statusBadge(c.status), rej, rb, pub),
       body: h('div', { class: 'stack-sm' }, c.note ? h('div', null, h('span', { class: 'small muted' }, 'Why: '), c.note) : null, c.error ? alertBox('error', 'Last attempt failed', c.error) : null,
         c.item_url ? h('a', { href: c.item_url, target: '_blank', rel: 'noopener noreferrer', class: 'small' }, c.item_url) : null, diffView(c.diff)) }));
   };
@@ -4173,7 +4208,7 @@ async function pageClientDetail(ctx) {
     { id: 'requests', label: 'Change requests', count: c.change_requests.filter((r) => r.status === 'open' || r.status === 'in_progress').length, render: (p) => clientRequests(id, c, p) },
     { id: 'estimate', label: 'Estimate', render: (p) => clientEstimate(id, c, p) },
     { id: 'progress', label: 'Progress', render: (p) => clientProgress(id, p) },
-    { id: 'log', label: 'History', render: (p) => append(p, card({ body: c.log.length ? h('ul', { class: 'small' }, c.log.map((l) => h('li', null, `${fmt.time(l.at)} · ${l.text}`))) : empty({ title: 'Nothing yet', compact: true }) })) },
+    { id: 'log', label: 'History', render: (p) => append(p, card({ body: c.log.length ? h('ul', { class: 'small' }, c.log.map((l) => h('li', null, `${fmt.ago(l.at)} · ${l.text}`))) : empty({ title: 'Nothing yet', compact: true }) })) },
   ], ctx.query.tab || 'targets', () => {}, { label: 'Client' }));
 }
 
@@ -4391,3 +4426,160 @@ async function pageDelivery(ctx) {
   withSitePicker(area, ctx, (siteId, body) => { mount(body, btn('Send site report', { iconName: 'mail', onClick: async () => { const r = await POST('/deliveries/send-report', { site_id: siteId }); toast(`Sent to ${r.sent} destination(s)${r.failed.length ? `; ${r.failed.length} failed` : ''}`, { type: r.failed.length ? 'error' : 'success', timeout: 7000 }); load(); } })); });
   load();
 }
+
+/* Local SEO -------------------------------------------------------------------- */
+
+async function pageLocal(ctx) {
+  append(ctx.root, pageHead('Local SEO', 'Enter each business location once. HEO writes its LocalBusiness schema, checks the location page (name, address, phone, tap-to-call, map, hours) and looks for phone numbers or business schema anywhere on the site that match no location.'));
+  const area = h('div'); ctx.root.appendChild(area);
+  await withSitePicker(area, ctx, (siteId, body) => { clear(body); localPanel(siteId, body); });
+}
+
+function hoursText(hs) { return (hs || []).map((x) => `${x.days} ${x.opens}-${x.closes}`).join(', '); }
+function parseHours(s) {
+  const out = [];
+  for (const part of String(s || '').split(',').map((x) => x.trim()).filter(Boolean)) {
+    const m = part.match(/^(\S+)\s+(\d{2}:\d{2})\s*-\s*(\d{2}:\d{2})$/);
+    if (!m) throw new Error(`Opening hours “${part}” should look like “Mo-Fr 09:00-17:00”`);
+    out.push({ days: m[1], opens: m[2], closes: m[3] });
+  }
+  return out;
+}
+
+function locationForm(siteId, loc, onSaved) {
+  const v = loc || {};
+  const f = {
+    name: input({ value: v.name || '', placeholder: 'Business name as customers see it' }),
+    business_type: input({ value: v.business_type || 'LocalBusiness', placeholder: 'LocalBusiness, Dentist, Plumber, Restaurant…', list: 'heoBizTypes' }),
+    street: input({ value: v.street || '', placeholder: 'Street and number' }), city: input({ value: v.city || '' }), region: input({ value: v.region || '', placeholder: 'State or region' }),
+    postal_code: input({ value: v.postal_code || '' }), country: input({ value: v.country || '', placeholder: 'Country code, e.g. US' }),
+    phone: input({ value: v.phone || '', placeholder: '+1 555 010 0000' }), page_url: input({ value: v.page_url || '', placeholder: 'https://example.com/locations/downtown' }),
+    hours: input({ value: hoursText(v.hours), placeholder: 'Mo-Fr 09:00-17:00, Sa 10:00-14:00' }), price_range: input({ value: v.price_range || '', placeholder: '$$' }),
+    lat: input({ type: 'number', step: 'any', value: v.lat ?? '' }), lng: input({ type: 'number', step: 'any', value: v.lng ?? '' }),
+  };
+  const types = h('datalist', { id: 'heoBizTypes' }, ['LocalBusiness', 'Organization', 'Store', 'Restaurant', 'CafeOrCoffeeShop', 'Dentist', 'Physician', 'MedicalBusiness', 'LegalService', 'Attorney', 'AccountingService', 'AutoRepair', 'Plumber', 'Electrician', 'HVACBusiness', 'RoofingContractor', 'GeneralContractor', 'RealEstateAgent', 'BeautySalon', 'HairSalon', 'ExerciseGym', 'Hotel', 'VeterinaryCare', 'ProfessionalService'].map((t) => h('option', { value: t })));
+  const save = btn(loc ? 'Save location' : 'Add location', { kind: 'primary', iconName: loc ? 'check' : 'plus' });
+  save.addEventListener('click', () => runBusy(save, async () => {
+    const b = { site_id: siteId };
+    for (const k of ['name', 'business_type', 'street', 'city', 'region', 'postal_code', 'country', 'phone', 'page_url', 'price_range']) b[k] = f[k].value.trim();
+    b.hours = parseHours(f.hours.value);
+    if (f.lat.value !== '') b.lat = Number(f.lat.value); if (f.lng.value !== '') b.lng = Number(f.lng.value);
+    if (loc) await PUT(`/locations/${loc.id}`, b); else await POST('/locations', b);
+    toast(loc ? 'Location saved' : 'Location added', { type: 'success' }); onSaved();
+  }));
+  return h('div', { class: 'stack-sm' }, types,
+    h('div', { class: 'grid g-2' }, field('Name', f.name, { required: true }), field('Business type (schema.org)', f.business_type)),
+    h('div', { class: 'grid g-2' }, field('Street', f.street), field('City', f.city), field('Region', f.region), field('Postal code', f.postal_code), field('Country', f.country), field('Phone', f.phone)),
+    h('div', { class: 'grid g-2' }, field('Location page', f.page_url, { hint: 'The page about this location on your site' }), field('Opening hours', f.hours, { hint: 'Days, then opening and closing time; separate rows with commas' })),
+    h('div', { class: 'grid g-2' }, field('Latitude (optional)', f.lat), field('Longitude (optional)', f.lng), field('Price range (optional)', f.price_range)),
+    h('div', null, save));
+}
+
+function localPanel(siteId, el) {
+  const listEl = h('div'); const auditEl = h('div', { class: 'mt-16' });
+  append(el, listEl, auditEl);
+  const openForm = (loc) => { const m = modal({ title: loc ? `Edit ${loc.name}` : 'Add a location', wide: true, body: locationForm(siteId, loc, () => { m.close(); load(); }) }); };
+  const showSchema = async (loc) => {
+    const r = await GET(`/locations/${loc.id}/schema`);
+    modal({ title: `LocalBusiness schema · ${loc.name}`, wide: true, body: h('div', { class: 'stack-sm' },
+      r.missing_recommended.length ? alertBox('warn', 'Some recommended details are missing', `Add ${r.missing_recommended.join(', ')} to this location for a complete listing.`) : null,
+      codeBlock(r.html, { label: 'Paste into the page head', filename: 'local-business.html' }), h('div', { class: 'small muted' }, r.note)) });
+  };
+  const load = () => asyncSection(listEl, () => GET(`/sites/${siteId}/locations`), (rows) => card({ title: 'Locations', sub: 'Name, address and phone (NAP) exactly as you want them shown everywhere', flush: !!rows.length,
+    actions: [btn('Add location', { kind: 'primary', size: 'sm', iconName: 'plus', onClick: () => openForm(null) })],
+    body: rows.length ? dataTable([
+      { key: 'name', label: 'Location', render: (l) => h('div', null, h('span', { class: 'cell-main' }, l.name), h('div', { class: 'small muted' }, l.business_type)) },
+      { key: 'city', label: 'Address', render: (l) => h('span', { class: 'small' }, [l.street, l.city, l.region, l.postal_code, l.country].filter(Boolean).join(', ') || '—') },
+      { key: 'phone', label: 'Phone', render: (l) => l.phone || h('span', { class: 'faint' }, '—') },
+      { key: 'page_url', label: 'Page', render: (l) => (l.page_url ? h('a', { href: l.page_url, target: '_blank', rel: 'noopener noreferrer', class: 'small' }, l.page_url.replace(/^https?:\/\//, '')) : h('span', { class: 'faint' }, 'none')) },
+      { key: 'hours', label: 'Hours', render: (l) => h('span', { class: 'small' }, hoursText(l.hours) || '—') },
+      { key: 'x', label: '', sortable: false, render: (l) => h('div', { class: 'row' },
+        btn('Schema', { size: 'xs', iconName: 'schema', onClick: () => showSchema(l) }), btn('Edit', { size: 'xs', onClick: () => openForm(l) }),
+        btn('', { size: 'xs', kind: 'ghost', iconName: 'trash', ariaLabel: 'Remove location', onClick: async () => { if (await confirmDialog(`Remove “${l.name}”?`)) { await DEL(`/locations/${l.id}`); load(); } } })) },
+    ], rows, { filter: rows.length > 8, label: 'Locations' }) : empty({ iconName: 'sites', title: 'No locations yet', text: 'Add the address and phone of each place customers visit or call.', action: btn('Add location', { kind: 'primary', iconName: 'plus', onClick: () => openForm(null) }), compact: true }) }));
+  const run = btn('Run local audit', { kind: 'primary', iconName: 'search' });
+  const maxPages = input({ type: 'number', value: 30, min: 1, max: 60, style: { width: '90px' }, 'aria-label': 'Pages to scan' });
+  const out = h('div', { class: 'mt-16' });
+  run.addEventListener('click', () => runBusy(run, async () => { mount(out, loading(4)); try { renderAudit(await POST(`/sites/${siteId}/local-audit`, { max_pages: Number(maxPages.value) || 30 })); } catch (e) { mount(out, alertBox('error', 'Could not run the audit', e.message)); } }));
+  const renderAudit = (r) => {
+    const mark = (ok) => (ok === true ? badge('pass', 'ok') : ok === false ? badge('fix', 'bad') : badge('n/a', 'neutral'));
+    mount(out, h('div', { class: 'stack' },
+      h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))' } },
+        kpiCard({ label: 'Local SEO score', value: `${r.score}`, iconName: 'activity', foot: `${r.checks_passed} of ${r.checks_total} checks` }),
+        kpiCard({ label: 'Pages scanned', value: NF.format(r.pages_scanned), iconName: 'pages' }),
+        kpiCard({ label: 'NAP consistency', value: r.nap.consistent ? 'Consistent' : 'Problems', iconName: r.nap.consistent ? 'check' : 'alert' })),
+      ...r.locations.map((l) => card({ title: l.location.name, sub: l.page || 'No location page', flush: true, body: dataTable([
+        { key: 'ok', label: 'Result', render: (c) => mark(c.ok) }, { key: 'label', label: 'Check', render: (c) => h('span', { class: 'cell-main' }, c.label) }, { key: 'detail', label: 'Found', render: (c) => h('span', { class: 'small muted' }, c.detail) },
+      ], l.checks, { filter: false, label: 'Checks' }) })),
+      card({ title: 'Name, address and phone across the site', body: r.nap.consistent ? h('p', { class: 'small' }, 'Every phone number and business schema HEO found matches one of your locations.') : h('div', { class: 'stack-sm' },
+        ...r.nap.unknown_phones.map((p) => alertBox('warn', `A phone number ending ${p.phone_digits.slice(-4)} matches no location`, `Seen on ${p.page_count} page(s): ${p.pages.join(', ')}. If it's an old number, update those pages.`)),
+        ...r.nap.schema_conflicts.map((c) => alertBox('warn', `Business schema with phone ${c.telephone} matches no location`, `On ${c.url}${c.address ? ` (address in schema: ${c.address})` : ''}.`))) }),
+      h('div', { class: 'small muted' }, `${r.score_note} ${r.not_covered}`)));
+  };
+  append(auditEl, card({ title: 'Local audit', body: h('div', { class: 'stack-sm' }, h('div', { class: 'row', style: { flexWrap: 'wrap' } }, run, h('label', { class: 'small muted row' }, 'Crawled pages to check', maxPages)),
+    h('div', { class: 'small muted' }, 'Fetches each location page, your home page and pages from the latest crawl (contact and location pages first). Respects your site; nothing is changed.'),
+    h('div', { class: 'small muted' }, 'Replying to reviews? Content Studio → Write with AI → “Reply to a customer review” drafts a reply for you to edit; HEO never posts it.')) }), out);
+  load();
+}
+
+/* Team ------------------------------------------------------------------------- */
+
+async function pageTeam(ctx) {
+  append(ctx.root, pageHead('Team', 'Give teammates their own sign-in when HEO runs as a server for your team. Admins can do everything; editors can crawl, write and propose changes but cannot publish, change settings or keys; viewers can only look.'));
+  let me = { user: 'owner', role: 'admin' };
+  try { me = await GET('/auth/me'); } catch { /* ignore */ }
+  const signOut = me.user !== 'owner' ? btn('Sign out', { iconName: 'lock', onClick: async () => { try { await POST('/auth/logout', {}); } catch { /* ignore */ } try { sessionStorage.removeItem('heo-token'); } catch { /* ignore */ } location.reload(); } }) : null;
+  if (me.role !== 'admin') { append(ctx.root, card({ body: empty({ iconName: 'lock', title: 'Only admins manage the team', text: `You are signed in as ${me.user} (${me.role}).`, action: signOut }) })); return; }
+  if (signOut) append(ctx.root, h('div', { class: 'row mb-16' }, h('span', { class: 'small muted' }, `Signed in as ${me.user}`), signOut));
+  const usersEl = h('div'); const addEl = h('div', { class: 'mt-16' }); const actEl = h('div', { class: 'mt-16' });
+  append(ctx.root, card({ body: h('div', { class: 'small' }, 'To let teammates in, run ', h('code', null, 'heo serve --bind 0.0.0.0'), ' behind HTTPS (for example a reverse proxy) and add their accounts here. On this computer you are signed in as the owner through the desktop token.') }), h('div', { class: 'mt-16' }, usersEl), addEl, actEl);
+  const loadUsers = () => asyncSection(usersEl, () => GET('/team/users'), (rows) => card({ title: 'Users', flush: !!rows.length, body: rows.length ? dataTable([
+    { key: 'email', label: 'User', render: (u) => h('div', null, h('span', { class: 'cell-main' }, u.email), u.name ? h('div', { class: 'small muted' }, u.name) : null) },
+    { key: 'role', label: 'Role', render: (u) => { const s = select(['admin', 'editor', 'viewer'].map((r) => ({ value: r, label: r })), u.role, { 'aria-label': `Role of ${u.email}`, style: { width: 'auto' } }); s.addEventListener('change', async () => { try { await PUT(`/team/users/${u.id}`, { role: s.value }); toast('Role changed', { type: 'success' }); } catch (e) { toast(e.message, { type: 'error' }); s.value = u.role; } }); return s; } },
+    { key: 'last_login', label: 'Last sign-in', render: (u) => (u.last_login ? fmt.time(u.last_login) : h('span', { class: 'faint' }, 'never')) },
+    { key: 'disabled', label: 'Status', render: (u) => (u.disabled ? badge('disabled', 'warn') : badge('active', 'ok')) },
+    { key: 'x', label: '', sortable: false, render: (u) => h('div', { class: 'row' },
+      btn(u.disabled ? 'Enable' : 'Disable', { size: 'xs', onClick: async () => { try { await PUT(`/team/users/${u.id}`, { disabled: !u.disabled }); loadUsers(); } catch (e) { toast(e.message, { type: 'error' }); } } }),
+      btn('', { size: 'xs', kind: 'ghost', iconName: 'trash', ariaLabel: 'Remove user', onClick: async () => { if (await confirmDialog(`Remove ${u.email}? They are signed out at once.`)) { try { await DEL(`/team/users/${u.id}`); loadUsers(); } catch (e) { toast(e.message, { type: 'error' }); } } } })) },
+  ], rows, { filter: rows.length > 8, label: 'Users' }) : empty({ iconName: 'users', title: 'No team accounts yet', text: 'Only you (the owner) can use HEO. Add a teammate below.', compact: true }) }));
+  const email = input({ type: 'email', placeholder: 'teammate@example.com', autocomplete: 'off' }); const name = input({ placeholder: 'Name (optional)' });
+  const role = select(['editor', 'viewer', 'admin'].map((r) => ({ value: r, label: r })), 'editor', { 'aria-label': 'Role' });
+  const pw = input({ type: 'password', placeholder: 'At least 10 characters', autocomplete: 'new-password' });
+  const add = btn('Add user', { kind: 'primary', iconName: 'plus' });
+  add.addEventListener('click', () => runBusy(add, async () => { await POST('/team/users', { email: email.value.trim(), name: name.value.trim(), role: role.value, password: pw.value }); pw.value = ''; email.value = ''; name.value = ''; toast('User added. Share the password with them privately.', { type: 'success', timeout: 6000 }); loadUsers(); loadAct(); }));
+  mount(addEl, card({ title: 'Add a user', body: h('div', { class: 'stack-sm' }, h('div', { class: 'grid g-2' }, field('Email', email), field('Name', name), field('Role', role), field('First password', pw, { hint: 'Stored only as a salted hash. They can change it after signing in.' })), h('div', null, add)) }));
+  const loadAct = () => asyncSection(actEl, () => GET('/team/activity?limit=200'), (rows) => card({ title: 'Activity log', sub: 'Every change made through HEO’s server, and every sign-in', flush: !!rows.length, body: rows.length ? dataTable([
+    { key: 'at', label: 'When', render: (a) => fmt.time(a.at) }, { key: 'actor', label: 'Who', render: (a) => h('span', { class: 'cell-main' }, a.actor) },
+    { key: 'path', label: 'What', render: (a) => h('code', { class: 'small' }, `${a.method} ${a.path}`) },
+    { key: 'status', label: 'Result', render: (a) => (a.status < 400 ? badge(String(a.status), 'ok') : badge(String(a.status), a.status === 403 || a.status === 401 ? 'warn' : 'bad')) },
+  ], rows, { filterPlaceholder: 'Filter activity…', label: 'Activity' }) : empty({ iconName: 'activity', title: 'Nothing logged yet', compact: true }) }));
+  loadUsers(); loadAct();
+}
+
+/* Sign-in for team servers ------------------------------------------------------ */
+
+let loginOpen = false;
+async function maybeShowLogin(fallbackMsg) {
+  if (getToken() || loginOpen) return;
+  let st = null; try { st = await (await fetch('/api/auth/status')).json(); } catch { /* ignore */ }
+  if (!st || !st.team) { if (fallbackMsg) showTokenBanner(fallbackMsg); return; }
+  loginOpen = true;
+  const email = input({ type: 'email', placeholder: 'Email', autocomplete: 'username', 'aria-label': 'Email' });
+  const pw = input({ type: 'password', placeholder: 'Password', autocomplete: 'current-password', 'aria-label': 'Password' });
+  const err = h('div', { class: 'small text-bad' });
+  const go = btn('Sign in', { kind: 'primary' });
+  const submit = () => runBusy(go, async () => {
+    err.textContent = '';
+    const res = await fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: email.value.trim(), password: pw.value }) });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) { err.textContent = j.error || 'Could not sign in'; return; }
+    try { sessionStorage.setItem('heo-token', j.token); } catch { /* ignore */ }
+    m.close(); clear($('#banner')); store.sites = null; bus.connect(); router();
+    toast(`Signed in as ${j.user.email} (${j.user.role})`, { type: 'success' });
+  });
+  pw.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+  go.addEventListener('click', submit);
+  const m = modal({ title: 'Sign in to HEO', onClose: () => { loginOpen = false; }, body: h('div', { class: 'stack-sm' }, email, pw, err, h('div', { class: 'small muted' }, 'Ask your HEO admin for an account.')), actions: [go] });
+}
+
+})();

@@ -94,6 +94,17 @@ CREATE TABLE brand_mentions (id INTEGER PRIMARY KEY, site_id INTEGER NOT NULL RE
   title TEXT NOT NULL DEFAULT '', snippet TEXT NOT NULL DEFAULT '', links_to_site INTEGER, link_checked_at TEXT, provider TEXT NOT NULL, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL,
   UNIQUE(site_id, url));
 "#,
+r#"
+CREATE TABLE locations (id INTEGER PRIMARY KEY, site_id INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE, name TEXT NOT NULL, business_type TEXT NOT NULL DEFAULT 'LocalBusiness',
+  street TEXT NOT NULL DEFAULT '', city TEXT NOT NULL DEFAULT '', region TEXT NOT NULL DEFAULT '', postal_code TEXT NOT NULL DEFAULT '', country TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '',
+  page_url TEXT NOT NULL DEFAULT '', lat REAL, lng REAL, hours TEXT NOT NULL DEFAULT '[]', price_range TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE INDEX locations_site ON locations(site_id);
+CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL DEFAULT '', role TEXT NOT NULL, pass_hash TEXT NOT NULL,
+  created_at TEXT NOT NULL, last_login TEXT, disabled INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE user_tokens (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at TEXT NOT NULL, expires_at TEXT NOT NULL);
+CREATE TABLE activity (id INTEGER PRIMARY KEY, at TEXT NOT NULL, actor TEXT NOT NULL, method TEXT NOT NULL, path TEXT NOT NULL, status INTEGER NOT NULL, ip TEXT NOT NULL DEFAULT '');
+CREATE INDEX activity_at ON activity(at);
+"#,
 ];
 
 impl Db {

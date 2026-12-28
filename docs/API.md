@@ -170,3 +170,23 @@ Kinds: `crawl_progress {crawl_id, pages_done, queued, errors, status}`, `crawl_d
 | POST | /api/deliveries/{id}/enable `{enabled}`, /api/deliveries/{id}/test | |
 | POST | /api/deliveries/send-report `{site_id}` | |
 | POST | /api/cms/connect | also `kind: "ghost"` (`base_url`, `access_token` = Admin API key) and `kind: "webflow"` (`base_url` = site ID, `access_token`) |
+
+## Stage 6 additions (0.6.0)
+| Method | Path | What |
+|---|---|---|
+| POST | `/api/providers/models` | Live model list: `{provider_id}` or `{kind, base_url?, api_key?}` |
+| PUT | `/api/providers/{id}` | Change a provider's model, name or web-search flag |
+| GET | `/api/sites/{id}/locations` | Business locations |
+| POST | `/api/locations` | Add a location `{site_id, name, business_type, street, city, region, postal_code, country, phone, page_url, lat, lng, hours:[{days,opens,closes}], price_range}` |
+| GET/PUT/DELETE | `/api/locations/{id}` | One location |
+| GET | `/api/locations/{id}/schema` | LocalBusiness JSON-LD and script tag |
+| POST | `/api/sites/{id}/local-audit` | Location pages + NAP consistency `{max_pages}` |
+| GET | `/api/auth/status` | `{team, loopback}` (no token needed) |
+| POST | `/api/auth/login` | `{email, password}` → `{token, expires_at, user}` (no token needed) |
+| POST | `/api/auth/logout` | Ends the current sign-in |
+| GET | `/api/auth/me` | `{user, role}` |
+| GET/POST | `/api/team/users` | Users (admin only) |
+| PUT/DELETE | `/api/team/users/{id}` | `{role?, disabled?, name?, password?}` |
+| GET | `/api/team/activity?limit=&actor=` | Activity log |
+
+Roles: **admin** everything; **editor** everything except publishing/rollback, settings, keys (providers, integrations, CMS connections, delivery, plugins, MCP servers), deleting sites, team and `/mcp`; **viewer** read-only. Refusals return 403 and are logged.

@@ -1,14 +1,50 @@
+<div align="center">
+
 # HEO — HackerEngineOptimization
 
-One Rust platform for **SEO, AEO (answer engines) and GEO (generative engines / AI search)**, with a desktop app, a full CLI and two-way MCP so AI agents can drive it and it can drive other MCP servers.
+**One fast Rust app for SEO, answer engines (AEO) and AI search (GEO).**
+Crawl and audit a site, see how ChatGPT, Gemini, Perplexity and Claude talk about your brand, fix pages safely, and let your own AI agent drive all of it over MCP.
+
+![Rust](https://img.shields.io/badge/built%20with-Rust-orange?logo=rust) ![Platforms](https://img.shields.io/badge/Windows%20%C2%B7%20Linux%20%C2%B7%20macOS-desktop%20app-blue) ![MCP](https://img.shields.io/badge/MCP-82%20tools%2C%20two--way-purple) ![Version](https://img.shields.io/badge/version-0.6.0-green) ![Data](https://img.shields.io/badge/data-local%20first-lightgrey)
 
 Made by **Aaditya Shah** · [LinkedIn](https://www.linkedin.com/in/skillaaditya/) · [GitHub](https://github.com/Aaditya-Shah)
 
-> Version 0.5.0 — stage 5. See [docs/IMPLEMENTATION_ROADMAP.md](docs/IMPLEMENTATION_ROADMAP.md) for the honest feature matrix: what works, what is an adapter waiting for keys, and what is planned.
+![HEO overview](docs/screenshots/overview.png)
+
+</div>
+
+## Why HEO
+
+- **All three kinds of search in one place.** Classic Google SEO, answer-engine optimisation and visibility inside AI assistants, measured side by side.
+- **Honest numbers only.** No invented search volumes, rankings, backlinks or citations. Every score says what it is, and every external number says where it came from.
+- **Built for agents.** 82 MCP tools, playbooks as MCP prompts, an AGENTS.md generator, and an MCP client so HEO can use other MCP servers too. Point OpenCode, Claude Code or Cursor at it and ask for a full-site plan.
+- **Never changes a website behind your back.** Every edit to WordPress, Shopify, Ghost or Webflow is a proposed change with a diff; you publish it and can roll it back.
+- **Your data stays on your computer.** One small binary, SQLite storage, encrypted keys. Bring your own AI and data-provider keys.
+
+## Screenshots
+
+All screenshots use a made-up demo site (`nimbusnotes.example`) and a local demo AI; no real sites or data.
+
+| | |
+|---|---|
+| ![Crawl report](docs/screenshots/crawl-report.png) **Crawl report** with 55 checks, health score and exports | ![AI visibility](docs/screenshots/ai-visibility.png) **AI visibility**: ask assistants your customers' questions |
+| ![Local SEO](docs/screenshots/local-seo.png) **Local SEO**: NAP consistency, LocalBusiness schema, location pages | ![Model picker](docs/screenshots/model-picker.png) **Live model lists** from OpenRouter, OpenAI, Anthropic, Gemini, Ollama |
+| ![Content Studio](docs/screenshots/content-studio.png) **Content Studio**: analyse and write with your own AI | ![Clients](docs/screenshots/clients.png) **Clients**: targets, estimates, change requests, progress |
+| ![Team](docs/screenshots/team.png) **Team server**: accounts, roles and activity log | |
+
+## Download
+
+Get the latest build from the [Releases page](https://github.com/Aaditya-Shah/HackerEngineOptimization/releases).
+
+- **Windows:** run **heo-setup.exe** (installs just for you, no admin rights; adds HEO to the Start menu and Settings › Apps). Or unzip the Windows zip and double-click **heo-desktop.exe**. The builds aren't code-signed yet, so Windows SmartScreen may ask you to confirm (More info › Run anyway).
+- **Linux:** unzip, then `./heo-desktop` or `./heo --help`.
+- **From source:** `cargo build --release` (Rust 1.80+). See [QUICKSTART.md](QUICKSTART.md).
+
+> Version 0.6.0. See [CHANGELOG.md](CHANGELOG.md) for what changed and [docs/IMPLEMENTATION_ROADMAP.md](docs/IMPLEMENTATION_ROADMAP.md) for the honest feature matrix: what works, what needs your keys, and what is planned.
 
 ## What it does today
 
-| Area | Works in 0.5 |
+| Area | Works in 0.6 |
 |---|---|
 | **Crawler** | Async, concurrent, pause/resume, robots.txt (RFC 9309 incl. wildcards), crawl-delay, XML sitemaps + sitemap indexes, redirect chains and loops, live progress, cancel, SSRF protection |
 | **Technical SEO audit** | 55 checks: status codes, broken internal links, redirect chains, titles/descriptions (missing, length, duplicates), H1/heading outline, thin content, near-duplicates (SimHash), canonicals (missing/elsewhere/broken), noindex, sitemap hygiene, orphans, depth, hreflang (validity + return links), Open Graph, JSON-LD (presence + errors), viewport, lang, HTTPS, mixed content, security headers, JS-only content, nofollow internal links, URL hygiene. Every finding has severity, evidence, why it matters, fix, example code, impact and how to verify |
@@ -36,14 +72,17 @@ Made by **Aaditya Shah** · [LinkedIn](https://www.linkedin.com/in/skillaaditya/
 | **Brand mentions** | Pages naming your brand outside your site, from Google results via DataForSEO or SerpApi, with a check of which already link to you; unlinked mentions are listed as outreach opportunities |
 | **Report delivery** | Alerts and site reports to your own email (your SMTP server) or Slack, Discord, Teams or any webhook, on a schedule through automations |
 | **Crawl pause/resume** | Pause a crawl and resume it later, even after closing HEO or from another HEO window; or finish it with the pages crawled so far |
+| **Local SEO** | Business locations (name, address, phone, page, hours), LocalBusiness JSON-LD generated only from what you entered, location-page audit (NAP on the page, tap-to-call, schema match, map, hours), NAP consistency across the site (phone numbers and business schema that match no location), review-reply drafts with your AI. Google Business Profile isn't read (its API needs Google's approval per business) |
+| **Team server** | User accounts with admin, editor and viewer roles, sign-in page, salted password hashes, 12-hour sign-in tokens, an activity log of every change and sign-in; editors can't publish, change settings or keys; viewers can only look. Run `heo serve --bind 0.0.0.0` behind HTTPS |
+| **AI models** | Refresh button and model picker that fetch the live model list from OpenRouter (with context size and prices), OpenAI, Anthropic, Gemini, Ollama and any OpenAI-compatible server |
 | **Reports** | HTML (self-contained), PDF (printed by your Edge/Chrome), Excel (Summary, Findings, Pages), Markdown, JSON, CSV |
-| **MCP server** | stdio + Streamable HTTP, 78 tools (plus one per enabled plugin workflow) with JSON schemas and validation, resources + templates, prompts, progress notifications, structured output, write-permission switch, destructive tools need `confirm=true`, session ids, Origin/Host validation, bearer token |
+| **MCP server** | stdio + Streamable HTTP, 82 tools (plus one per enabled plugin workflow) with JSON schemas and validation, resources + templates, prompts, progress notifications, structured output, write-permission switch, destructive tools need `confirm=true`, session ids, Origin/Host validation, bearer token |
 | **MCP client** | Connect external servers over stdio or HTTP (SSE responses parsed), list tools/resources/prompts, call tools, call log; optional **bridge** re-exposes chosen external tools through HEO's own MCP server as `ext__<server>__<tool>` |
 | **Automations** | Crawl → report → llms.txt draft → AI access → visibility, every N hours, stored in the DB (survive restarts), run logs |
-| **Desktop app** | macOS/Windows-style UI (light/dark, command palette Ctrl/Cmd+K, keyboard shortcuts, live progress) opened in its own app window |
+| **Desktop app** | macOS/Windows-style UI (light/dark, command palette Ctrl/Cmd+K, keyboard shortcuts, live progress). On Windows it's a native window (WebView2, the engine behind Edge), falling back to an Edge app window; a per-user installer adds Start menu and desktop shortcuts and an uninstaller |
 | **Security** | Keys encrypted (ChaCha20-Poly1305, per-install key), token auth, loopback-only by default, DNS-rebinding + Origin checks, SSRF guard on crawler and fetches, CSP on the UI |
 
-HEO never changes your website on its own. Edits to WordPress or Shopify are proposed changes that wait for you to press Publish (or `heo cms publish ID --yes`), and each one can be rolled back.
+HEO never changes your website on its own. Edits to WordPress, Shopify, Ghost or Webflow are proposed changes that wait for you to press Publish (or `heo cms publish ID --yes`), and each one can be rolled back.
 
 ## Install
 
@@ -85,6 +124,10 @@ heo serve                             # REST API + UI + MCP over HTTP on 127.0.0
 heo mcp add files --command npx --args -y @modelcontextprotocol/server-filesystem C:\sites
 heo mcp connect files
 heo automation add --site 1 --steps crawl,audit_report,ai_access --every-hours 168
+heo local add --site 1 --name "Example Dental" --type Dentist --street "1 Main St" --city Springfield --phone "+1 555 010 0000" --page https://example.com/contact --hours "Mo-Fr 09:00-17:00"
+heo local audit --site 1                                           # NAP + location pages
+ADMIN_PW=... heo team add-user --email you@example.com --role admin --password-env ADMIN_PW
+heo serve --bind 0.0.0.0                                           # team server (put HTTPS in front)
 heo completions powershell > heo.ps1
 ```
 Global flags: `--json`, `--quiet`, `--data-dir`, `--local` (allow private/loopback targets for local dev sites).
@@ -102,7 +145,7 @@ See [docs/MCP.md](docs/MCP.md).
 
 ## Honesty rules built into HEO
 - Scores are HEO's own weighted summaries, labelled as such — never presented as Google metrics.
-- No invented search volumes, difficulty, traffic or backlinks. Those need a data provider (planned adapters: DataForSEO, SerpAPI, Search Console).
+- No invented search volumes, difficulty, traffic or backlinks. Those come only from a data provider you connect (DataForSEO, SerpApi, Search Console, GA4, Bing).
 - An AI answer only counts as a citation when the provider returned that URL as a source; brand mentions are tracked separately.
 - llms.txt is treated as a proposed convention, not a ranking factor.
 

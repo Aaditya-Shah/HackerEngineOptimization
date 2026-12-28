@@ -17,3 +17,13 @@ Built-in protections: token-authenticated API and MCP HTTP, loopback binding by 
 ## Delivery (0.5)
 - SMTP passwords and webhook URLs are sealed in the vault; the API shows only the webhook host.
 - HEO sends only to destinations you add. Webhook URLs must be https (loopback allowed for testing).
+
+## Team server (0.6)
+- `heo serve` listens on 127.0.0.1 only unless you pass `--bind`. On any other address, put HTTPS in front (a reverse proxy); HEO itself speaks plain HTTP.
+- Passwords: PBKDF2-HMAC-SHA256, 210,000 rounds, random salt. Sign-in tokens are random, stored only as SHA-256 hashes, and expire after 12 hours; disabling a user or changing their password signs them out.
+- Every non-read request, sign-in and refusal is written to the activity log with the user and result.
+- The owner's API token (Settings) stays an admin key. Keep it private.
+
+## Windows installer (0.6)
+- Installs per user in `%LOCALAPPDATA%\Programs\HEO`; no administrator rights, no services, no drivers. Not code-signed yet.
+- Uninstall keeps your data in `%APPDATA%\HEO` unless you choose `--remove-data`.

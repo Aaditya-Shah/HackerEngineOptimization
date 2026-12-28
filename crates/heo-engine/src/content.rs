@@ -135,7 +135,7 @@ impl App {
 
     /// AI writing tasks: brief, outline, draft, rewrite, metadata, faq. Saved as a content document with versions.
     pub async fn content_generate(&self, b: &Value) -> Result<Value> {
-        let kind = b["kind"].as_str().ok_or_else(|| bad("kind is required: brief, outline, draft, rewrite, metadata, faq, marketing_plan, press_release, pr_pitch, outreach_email, social_post or newsletter"))?;
+        let kind = b["kind"].as_str().ok_or_else(|| bad("kind is required: brief, outline, draft, rewrite, metadata, faq, marketing_plan, press_release, pr_pitch, outreach_email, social_post, newsletter or review_reply"))?;
         let pid = b["provider_id"].as_i64().ok_or_else(|| bad("pick an AI provider (add one under AI Providers)"))?;
         let provider = self.provider_cfg(pid)?;
         let site_id = b["site_id"].as_i64();
@@ -183,6 +183,8 @@ impl App {
                 ("You write engaging, non-spammy social posts.".to_string(), format!("{ctx}\nWrite 3 LinkedIn posts (100-200 words) and 3 X posts (under 270 characters) {}. Hooks in the first line, one clear idea each, no hashtag stuffing (max 3), no engagement bait.\n{}\n{source}", if keyword.is_empty() { String::new() } else { format!("about \"{keyword}\"") }, instruction), "Social posts".to_string()) }
             "newsletter" => { if source.is_empty() && instruction.is_empty() { return Err(bad("give source_text or an instruction")); }
                 ("You write useful email newsletters people want to read.".to_string(), format!("{ctx}\nWrite a newsletter issue in Markdown: subject line options (3), preview text, a short intro, 2-4 sections, one clear call to action. {instruction}\n{source}\n{rules}"), "Newsletter".to_string()) }
+            "review_reply" => { if source.is_empty() { return Err(bad("paste the customer's review in source_text")); }
+                ("You write short, sincere replies from a business owner to customer reviews.".to_string(), format!("{ctx}\nWrite 2 reply options (each under 90 words) to the customer review below. Thank them by first name if given, respond to the specific points, never argue or blame, take a serious complaint offline by inviting them to contact the business (leave contact details as [CONTACT]), and do not offer discounts or anything in exchange for changing the review. Do not invent facts about what happened. {instruction}\n\nREVIEW:\n{source}"), "Review reply".to_string()) }
             k => return Err(bad(format!("unknown kind {k}"))),
         };
         let a = crate::ai::ask(&provider, Some(&system), &prompt).await.map_err(|e| bad(e.to_string()))?;

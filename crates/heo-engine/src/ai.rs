@@ -123,3 +123,41 @@ async fn check(r: reqwest::Response) -> Result<Value> {
     }
     Ok(serde_json::from_str(&txt)?)
 }
+
+/// Live model list from the provider's own API (OpenRouter's list needs no key).
+pub async fn list_models(kind: &str, base_url: &str, api_key: Option<&str>) -> anyhow::Result<Vec<Value>> {
+    let c = crate::net::api_client(30);
+    let base = base_url.trim_end_matches('/');
+    let key = api_key.unwrap_or("");
+    let mut out: Vec<Value> = match kind {
+        "anthropic" => {
+            if key.is_empty() { anyhow::bail!("an API key is needed to list Anthropic models"); }
+            let v: Value = c.get(format!("{base}/models?limit=1000")).header("x-api-key", key).header("anthropic-version", "2023-06-01").send().await?.error_for_status()?.json().await?;
+            v["data"].as_array().cloned().unwrap_or_default().iter().map(|m| json!({"id": m["id"], "name": m["display_name"].as_str().unwrap_or(m["id"].as_str().unwrap_or(""))})).collect()
+        }
+        "gemini" => {
+            if key.is_empty() { anyhow::bail!("an API key is needed to list Gemini models"); }
+            let v: Value = c.get(format!("{base}/models?pageSize=1000")).header("x-goog-api-key", key).send().await?.error_for_status()?.json().await?;
+            v["models"].as_array().cloned().unwrap_or_default().iter()
+                .filter(|m| m["supportedGenerationMethods"].as_array().map(|a| a.iter().any(|x| x == "generateContent")).unwrap_or(true))
+                .map(|m| json!({"id": m["name"].as_str().unwrap_or("").trim_start_matches("models/"), "name": m["displayName"], "context_length": m["inputTokenLimit"]})).collect()
+        }
+        "ollama" => {
+            let root = base.trim_end_matches("/v1").trim_end_matches("/api");
+            let v: Value = c.get(format!("{root}/api/tags")).send().await?.error_for_status()?.json().await?;
+            v["models"].as_array().cloned().unwrap_or_default().iter().map(|m| json!({"id": m["name"], "name": m["name"]})).collect()
+        }
+        "perplexity" => ["sonar", "sonar-pro", "sonar-reasoning", "sonar-reasoning-pro", "sonar-deep-research"].iter().map(|m| json!({"id": m, "name": m, "note": "Perplexity has no model-list API; this is its published list"})).collect(),
+        _ => {
+            let mut req = c.get(format!("{base}/models"));
+            if !key.is_empty() { req = req.bearer_auth(key); }
+            let v: Value = req.send().await?.error_for_status()?.json().await?;
+            v["data"].as_array().cloned().unwrap_or_default().iter().map(|m| json!({"id": m["id"], "name": m["name"].as_str().unwrap_or(m["id"].as_str().unwrap_or("")),
+                "context_length": m["context_length"], "prompt_price_per_mtok": m["pricing"]["prompt"].as_str().and_then(|p| p.parse::<f64>().ok()).map(|p| (p * 1e6 * 100.0).round() / 100.0),
+                "completion_price_per_mtok": m["pricing"]["completion"].as_str().and_then(|p| p.parse::<f64>().ok()).map(|p| (p * 1e6 * 100.0).round() / 100.0)})).collect()
+        }
+    };
+    out.sort_by(|a, b| a["id"].as_str().unwrap_or("").cmp(b["id"].as_str().unwrap_or("")));
+    out.dedup_by(|a, b| a["id"] == b["id"]);
+    Ok(out)
+}
