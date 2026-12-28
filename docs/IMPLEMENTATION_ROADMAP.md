@@ -24,16 +24,27 @@ Legend: ✅ works and tested · 🧪 works, tested only against local test serve
 | Desktop UI (14 sections, light/dark, command palette) | 🧪 | API endpoints all verified; the window itself not opened on a real Windows PC yet |
 | Windows x64 build (heo.exe, heo-desktop.exe) | 🧪 | Cross-compiled; not run on Windows yet |
 
-## Stage 2 (next)
-- ⏳ Search Console + GA4 + Bing Webmaster (OAuth) → clicks, impressions, CTR, positions, AI referral traffic
-- ⏳ DataForSEO / SerpAPI adapters → search volume, CPC, difficulty, SERP features, rank tracking with history and alerts
-- ⏳ PageSpeed Insights / Lighthouse adapter → Core Web Vitals (LCP, CLS, INP) field + lab data
-- ⏳ Headless Chromium rendering for JavaScript sites (optional, uses an installed Chrome/Edge)
-- ⏳ Crawl comparison (new/fixed issues between crawls), pause/resume
-- ⏳ PDF and XLSX report export, scheduled report delivery
+## Stage 2 (0.2.0, delivered)
+| Feature | Status | Notes |
+|---|---|---|
+| Core Web Vitals via PageSpeed Insights (CrUX field + Lighthouse lab + opportunities) | 🔌 | The build sandbox reached Google's API but the shared keyless quota was used up; parsing is unit-tested. Works with your free API key |
+| Local Lighthouse CLI adapter | 🔌 | Used automatically when installed (`npm i -g lighthouse`) |
+| Rank tracking (DataForSEO, SerpApi): positions, SERP features, history, change, SERP competitors | 🔌 | Response parsing unit-tested; needs your provider account |
+| Search volume, CPC, difficulty (DataForSEO) | 🔌 | |
+| Google Search Console + GA4 (OAuth loopback + PKCE), AI-assistant referral traffic | 🔌 | Consent URL and callback state check tested; data calls need your Google account |
+| Bing Webmaster Tools queries | 🔌 | |
+| JavaScript rendering with installed Edge/Chrome | 🔌 | No browser in the build sandbox; works where Edge/Chrome is installed (every Windows 11 PC has Edge) |
+| Crawl comparison | ✅ | Tested on the planted-issue site |
+| Excel export | ✅ | Valid .xlsx produced |
+| PDF export | 🔌 | Printed by installed Edge/Chrome |
+| New screens: Integrations, Performance, Rank Tracker, Search & Traffic, Compare | 🧪 | API calls verified; screens not yet seen in a real window |
+| 10 new MCP tools, new CLI commands, automation steps (rank_check, cwv, keyword_data) | ✅ | |
+
+## Stage 3 (next)
+- ⏳ Rank alerts and crawl pause/resume, scheduled report delivery
 - ⏳ AI content studio: briefs, outlines, rewrites, metadata suggestions with preview/approval (uses your providers)
 
-## Stage 3
+## Stage 4
 - ⏳ Backlink provider adapters (clearly labelled third-party data), brand-mention monitoring
 - ⏳ CMS connectors (WordPress, Shopify, Webflow, Ghost) with preview → approve → publish → rollback
 - ⏳ Local SEO (NAP consistency, LocalBusiness generator per location, review APIs)

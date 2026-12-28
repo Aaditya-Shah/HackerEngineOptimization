@@ -1029,11 +1029,17 @@ const NAV = [
     { id: 'visibility', label: 'AI Visibility', icon: 'visibility', href: '#/visibility', key: 'v' },
     { id: 'llms', label: 'AI Crawlers & llms.txt', icon: 'llms', href: '#/llms', key: 'l' },
   ] },
+  { group: 'Search data', items: [
+    { id: 'performance', label: 'Performance', icon: 'activity', href: '#/performance', key: 'w', desc: 'Core Web Vitals' },
+    { id: 'ranks', label: 'Rank Tracker', icon: 'list', href: '#/ranks', key: 'r', desc: 'Google positions' },
+    { id: 'analytics', label: 'Search & Traffic', icon: 'zap', href: '#/analytics', key: 'n', desc: 'Search Console, GA4, Bing' },
+  ] },
   { group: 'Build', items: [
     { id: 'schema', label: 'Schema', icon: 'schema', href: '#/schema', key: 'j' },
     { id: 'keywords', label: 'Keywords', icon: 'keywords', href: '#/keywords', key: 'k' },
   ] },
   { group: 'Connect', items: [
+    { id: 'integrations', label: 'Integrations', icon: 'link', href: '#/integrations', key: 'i', desc: 'Data providers' },
     { id: 'providers', label: 'AI Providers', icon: 'providers', href: '#/providers', key: 'p' },
     { id: 'mcp', label: 'MCP Hub', icon: 'mcp', href: '#/mcp', key: 'm' },
     { id: 'automations', label: 'Automations', icon: 'automations', href: '#/automations', key: 't' },
@@ -1065,6 +1071,11 @@ const ROUTES = [
   ['mcp', pageMcp, 'mcp'],
   ['automations', pageAutomations, 'automations'],
   ['settings', pageSettings, 'settings'],
+  ['integrations', pageIntegrations, 'integrations'],
+  ['performance', pagePerformance, 'performance'],
+  ['ranks', pageRanks, 'ranks'],
+  ['analytics', pageAnalytics, 'analytics'],
+  ['compare', pageCompare, 'crawls'],
 ];
 
 function parseHash() {
@@ -1799,7 +1810,8 @@ async function pageCrawlDetail(ctx) {
     const st = crawl.settings || {};
     mount(root,
       pageHead(`Crawl #${id}`, h('span', null, site ? h('a', { href: `#/sites/${site.id}` }, site.name || site.host) : null, site ? ' · ' : '', crawl.start_url), [
-        reportBtn('html', 'HTML'), reportBtn('md', 'Markdown'), reportBtn('json', 'JSON'), reportBtn('csv', 'CSV'),
+        reportBtn('html', 'HTML'), reportBtn('pdf', 'PDF'), reportBtn('xlsx', 'Excel'), reportBtn('md', 'Markdown'), reportBtn('json', 'JSON'), reportBtn('csv', 'CSV'),
+        btn('Compare', { size: 'sm', iconName: 'layers', href: `#/compare?after=${id}` }),
         !running ? btn('Crawl again', { kind: 'primary', iconName: 'refresh', onClick: async () => {
           const body = { site_id: crawl.site_id };
           for (const k of ['max_pages', 'max_depth', 'concurrency', 'delay_ms', 'respect_robots', 'allow_private', 'user_agent']) if (st[k] != null) body[k] = st[k];
@@ -2719,7 +2731,8 @@ function keywordsPanel(siteId, el) {
       { key: 'is_question', label: 'Question', render: (k) => (k.is_question ? badge('Question', 'accent') : '') },
       { key: 'group', label: 'Group', render: (k) => k.group || h('span', { class: 'faint' }, '—') },
       { key: 'volume', label: 'Volume', align: 'right', defaultDir: 'desc', render: (k) => fmt.num(k.volume, NO_DATA) },
-      { key: 'difficulty', label: 'Difficulty', align: 'right', defaultDir: 'desc', render: (k) => fmt.num(k.difficulty, NO_DATA) },
+      { key: 'difficulty', label: 'Difficulty', align: 'right', defaultDir: 'desc', render: (k) => fmt.num(k.difficulty == null ? null : Math.round(k.difficulty), NO_DATA) },
+      { key: 'cpc', label: 'CPC', align: 'right', defaultDir: 'desc', render: (k) => (k.cpc == null ? na(NO_DATA) : `$${Number(k.cpc).toFixed(2)}`) },
       { key: 'source', label: 'Source', render: (k) => h('span', { class: 'small muted' }, k.source) },
       { key: 'del', label: '', sortable: false, filter: false, render: (k) => btn('', { size: 'xs', kind: 'ghost', iconName: 'trash', title: `Delete ${k.keyword}`, onClick: async () => { await DEL(`/keywords/${k.id}`); keywords = keywords.filter((x) => x.id !== k.id); table.setRows(keywords); toast('Keyword deleted', { type: 'success' }); } }) },
     ], keywords, { filterPlaceholder: 'Filter keywords…', tools: [intentSel, qOnly], extraFilter: (k) => (!intentSel.value || k.intent === intentSel.value) && (!qOnly.input.checked || k.is_question), label: 'Keywords' });
@@ -2729,7 +2742,7 @@ function keywordsPanel(siteId, el) {
   const clustersEl = h('div');
   const cannEl = h('div');
   el.appendChild(h('div', { class: 'stack' },
-    card({ title: 'Add keywords', body: h('div', { class: 'grid', style: { gridTemplateColumns: 'minmax(0, 2fr) minmax(200px, 1fr)', alignItems: 'end' } },
+    card({ title: 'Add keywords', actions: (() => { const b = btn('Get volume & CPC', { size: 'sm', iconName: 'download', title: 'Fill search volume, CPC and difficulty from DataForSEO (uses your DataForSEO credit)' }); b.addEventListener('click', () => runBusy(b, async () => { const r = await POST('/keywords/data', { site_id: siteId }); toast(`Updated ${r.updated} keywords from DataForSEO`, { type: 'success' }); load(); })); return b; })(), body: h('div', { class: 'grid', style: { gridTemplateColumns: 'minmax(0, 2fr) minmax(200px, 1fr)', alignItems: 'end' } },
       field('Keywords', ta), h('div', { class: 'stack-sm' }, field('Group', group), h('div', { class: 'row' }, addBtn, importBtn, pasteBtn, file))) }),
     tabs([
       { id: 'list', label: 'Keywords', render: (p) => { p.appendChild(card({ flush: true, body: tableEl })); } },
@@ -3064,6 +3077,9 @@ const AUTOMATION_STEPS = [
   { id: 'llms', label: 'Regenerate llms.txt', desc: 'From the newest finished crawl' },
   { id: 'ai_access', label: 'Check AI crawler access', desc: 'Re-reads robots.txt for AI bots' },
   { id: 'visibility', label: 'Run AI visibility', desc: 'Asks the site’s saved prompts to the providers you pick' },
+  { id: 'rank_check', label: 'Check rankings', desc: 'All saved keywords via DataForSEO or SerpApi (uses your quota)' },
+  { id: 'cwv', label: 'Measure Core Web Vitals', desc: 'Home page, mobile, via PageSpeed Insights' },
+  { id: 'keyword_data', label: 'Refresh keyword volumes', desc: 'Search volume, CPC and difficulty from DataForSEO' },
 ];
 
 async function automationDialog(existing, onSaved) {
@@ -3165,6 +3181,385 @@ function automationHistory(a) {
   load();
   const off = bus.on('automation_run', (ev) => { if (ev.automation_id === a.id && body.isConnected) load(); });
   m.el.addEventListener('close', off);
+}
+
+/* -------------------------------------------------------------------------
+ * 7.20 Stage 2: Integrations, Performance (Core Web Vitals), Rank Tracker,
+ *      Search & Traffic (Search Console, GA4, Bing), Crawl comparison
+ * ------------------------------------------------------------------------- */
+
+const RATING_CLS = { good: 'ok', 'needs-improvement': 'warn', poor: 'bad' };
+const RATING_LABEL = { good: 'Good', 'needs-improvement': 'Needs work', poor: 'Poor' };
+
+async function pageIntegrations(ctx) {
+  append(ctx.root, pageHead('Integrations', 'Connect data providers with your own keys. Keys are stored encrypted on this computer. Nothing here is active until you connect it, and HEO never fills gaps with made-up data.'));
+  const area = h('div', { class: 'stack' });
+  ctx.root.appendChild(area);
+  const load = async () => {
+    mount(area, loadingBlocks(3));
+    let list;
+    try { list = await GET('/integrations'); } catch (err) { mount(area, errorBox(err, load)); return; }
+    mount(area, h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', alignItems: 'start' } }, list.map((it) => integrationCard(it, load))));
+  };
+  ctx.on('integration', () => load());
+  await load();
+}
+
+function integrationCard(it, reload) {
+  const inputs = {};
+  const fields = (it.fields || []).map((f) => {
+    const el = input({ type: f.secret ? 'password' : 'text', placeholder: f.set ? (f.secret ? 'Saved — type to replace' : '') : '', value: f.value || '', autocomplete: 'off' });
+    inputs[f.name] = el;
+    return field(f.label, el);
+  });
+  const status = it.connected ? badge('Connected', 'ok') : (it.configured ? badge('Saved, not signed in', 'warn') : badge('Not connected', ''));
+  const actions = [];
+  if (fields.length) {
+    const save = btn('Save', { kind: 'primary', size: 'sm', iconName: 'check' });
+    save.addEventListener('click', () => runBusy(save, async () => {
+      const body = {};
+      for (const [k, el] of Object.entries(inputs)) { if (el.value.trim() !== '' || !el.placeholder.startsWith('Saved')) body[k] = el.value.trim(); }
+      await PUT(`/integrations/${it.name}`, body);
+      toast(`${it.title} saved`, { type: 'success' });
+      reload();
+    }));
+    actions.push(save);
+  }
+  if (it.name === 'google' && it.configured) {
+    const g = btn(it.connected ? 'Reconnect Google' : 'Connect Google', { kind: it.connected ? '' : 'primary', size: 'sm', iconName: 'link' });
+    g.addEventListener('click', () => runBusy(g, async () => {
+      const r = await POST('/integrations/google/auth-url');
+      window.open(r.auth_url, '_blank', 'noopener');
+      toast('Finish signing in with Google in the new window. This page updates when it is done.', { type: 'info', timeout: 8000 });
+    }));
+    actions.push(g);
+  }
+  const testBtn = btn('Test', { size: 'sm', iconName: 'activity' });
+  const result = h('div');
+  testBtn.addEventListener('click', () => runBusy(testBtn, async () => {
+    const r = await POST(`/integrations/${it.name}/test`);
+    mount(result, alertBox(r.ok ? 'ok' : 'error', r.ok ? 'Working' : 'Not working', r.message));
+  }));
+  actions.push(testBtn);
+  if (fields.length && (it.configured || it.connected)) {
+    actions.push(btn('Remove', { size: 'sm', kind: 'ghost', iconName: 'trash', onClick: async () => {
+      if (!(await confirmDialog(`Remove the saved ${it.title} credentials from HEO?`, { confirm: 'Remove' }))) return;
+      await DEL(`/integrations/${it.name}`); toast(`${it.title} removed`, { type: 'success' }); reload();
+    } }));
+  }
+  return card({ title: it.title, actions: status, body: h('div', { class: 'stack-sm' },
+    h('p', { class: 'small' }, it.gives),
+    h('div', { class: 'small muted' }, it.help),
+    h('div', { class: 'small' }, h('strong', null, 'Cost: '), it.cost),
+    ...fields,
+    h('div', { class: 'row' }, actions),
+    result) });
+}
+
+/* Performance: Core Web Vitals ------------------------------------------- */
+
+function pagePerformance(ctx) {
+  const strategy = select([{ value: 'mobile', label: 'Mobile' }, { value: 'desktop', label: 'Desktop' }], ctx.query.strategy || 'mobile', { 'aria-label': 'Device', style: { width: 'auto' } });
+  const source = select([{ value: 'auto', label: 'PageSpeed Insights, then local Lighthouse' }, { value: 'pagespeed', label: 'PageSpeed Insights only' }, { value: 'lighthouse', label: 'Local Lighthouse only' }], 'auto', { 'aria-label': 'Data source', style: { width: 'auto' } });
+  const historyEl = h('div');
+  append(ctx.root,
+    pageHead('Performance', 'Core Web Vitals from real Chrome users (CrUX) plus a Lighthouse lab run, with the fixes that save the most time.'),
+    urlTool(ctx, {
+      route: '#/performance', button: 'Measure', busyText: 'Running PageSpeed Insights (this can take 20–60 seconds)…',
+      extras: () => ({ nodes: [h('label', { class: 'small muted' }, 'Device'), strategy, h('label', { class: 'small muted' }, 'Source'), source], values: () => ({ strategy: strategy.value, source: source.value }) }),
+      run: (url, x) => POST('/cwv', { url, ...x }).then((r) => { loadHistory(); return r; }),
+      render: (r) => cwvView(r),
+      intro: introCard('activity', 'Measure Core Web Vitals', 'Field data shows what real visitors experienced over the last 28 days. Lab data is a single simulated load you can use to debug.', ['LCP', 'INP', 'CLS', 'FCP', 'TTFB', 'Lighthouse']),
+    }),
+    h('div', { class: 'mt-16' }, card({ title: 'Recent measurements', flush: true, body: historyEl })));
+  async function loadHistory() {
+    try {
+      const rows = await GET('/cwv');
+      if (!ctx.alive()) return;
+      mount(historyEl, rows.length ? dataTable([
+        { key: 'url', label: 'URL', render: (r) => h('a', { class: 'cell-main', href: `#/performance?url=${encodeURIComponent(r.url)}&strategy=${r.strategy}` }, r.url) },
+        { key: 'strategy', label: 'Device' },
+        { key: 'perf', label: 'Performance', align: 'right', value: (r) => (r.lab || {}).performance, render: (r) => scoreCell((r.lab || {}).performance) },
+        { key: 'lcp', label: 'LCP (field)', align: 'right', value: (r) => (((r.field || {}).metrics || {}).LCP || {}).p75, render: (r) => metricCell(((r.field || {}).metrics || {}).LCP) },
+        { key: 'inp', label: 'INP (field)', align: 'right', value: (r) => (((r.field || {}).metrics || {}).INP || {}).p75, render: (r) => metricCell(((r.field || {}).metrics || {}).INP) },
+        { key: 'cls', label: 'CLS (field)', align: 'right', value: (r) => (((r.field || {}).metrics || {}).CLS || {}).p75, render: (r) => metricCell(((r.field || {}).metrics || {}).CLS) },
+        { key: 'source', label: 'Source', render: (r) => h('span', { class: 'small muted' }, r.source) },
+        { key: 'fetched_at', label: 'When', defaultDir: 'desc', render: (r) => fmt.time(r.fetched_at) },
+      ], rows, { initialSort: { key: 'fetched_at', dir: 'desc' }, label: 'Measurements' }) : empty({ iconName: 'activity', title: 'No measurements yet', compact: true }));
+    } catch (err) { mount(historyEl, errorBox(err, loadHistory)); }
+  }
+  loadHistory();
+}
+
+function metricCell(m) {
+  if (!m) return na('No real-user data');
+  const v = m.unit === 'ms' ? fmt.ms(m.p75) : String(m.p75);
+  return h('span', { class: `badge ${RATING_CLS[m.rating] || ''}`, title: RATING_LABEL[m.rating] || '' }, v);
+}
+
+function cwvView(r) {
+  const metrics = (r.field && r.field.metrics) || {};
+  const names = { LCP: 'Largest Contentful Paint', INP: 'Interaction to Next Paint', CLS: 'Cumulative Layout Shift', FCP: 'First Contentful Paint', TTFB: 'Time to First Byte' };
+  const fieldCards = Object.keys(names).map((k) => {
+    const m = metrics[k];
+    return h('div', { class: 'card kpi' },
+      h('div', { class: 'kpi-label' }, h('strong', null, k), h('span', { class: 'small muted', style: { marginLeft: '6px' } }, names[k])),
+      h('div', { class: 'kpi-value' }, m ? (m.unit === 'ms' ? fmt.ms(m.p75) : String(m.p75)) : na('No real-user data for this metric')),
+      h('div', { class: 'kpi-foot' }, m ? badge(RATING_LABEL[m.rating] || m.rating, RATING_CLS[m.rating] || '') : h('span', { class: 'faint small' }, '—')));
+  });
+  const lab = r.lab || {};
+  return h('div', { class: 'stack' },
+    card({ title: 'Real users (field data)', sub: r.field_note, body: h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))' } }, fieldCards) }),
+    card({ title: 'Lab run (Lighthouse)', sub: `${r.strategy} · ${r.source === 'pagespeed' ? 'PageSpeed Insights' : 'local Lighthouse'}${r.lighthouse_version ? ` · Lighthouse ${r.lighthouse_version}` : ''}`,
+      body: h('div', { class: 'stack' },
+        h('div', { class: 'row', style: { justifyContent: 'space-around', flexWrap: 'wrap', gap: '24px' } },
+          scoreRing(lab.performance, { title: 'Performance' }), scoreRing(lab.seo, { title: 'SEO' }), scoreRing(lab.accessibility, { title: 'Accessibility' }), scoreRing(lab.best_practices, { title: 'Best practices' })),
+        h('div', { class: 'row small', style: { flexWrap: 'wrap', gap: '18px', justifyContent: 'center' } },
+          h('span', null, 'LCP ', h('strong', null, fmt.ms(lab.lcp_ms))), h('span', null, 'CLS ', h('strong', null, lab.cls == null ? '—' : lab.cls.toFixed(3))),
+          h('span', null, 'TBT ', h('strong', null, fmt.ms(lab.tbt_ms))), h('span', null, 'FCP ', h('strong', null, fmt.ms(lab.fcp_ms))), h('span', null, 'Speed Index ', h('strong', null, fmt.ms(lab.si_ms))))) }),
+    card({ title: 'Biggest opportunities', sub: 'Estimated time saved in the lab run', flush: true, body: (r.opportunities || []).length ? dataTable([
+      { key: 'title', label: 'Fix', render: (o) => h('div', null, h('div', { class: 'cell-main' }, o.title), o.display ? h('div', { class: 'small muted' }, o.display) : null) },
+      { key: 'savings_ms', label: 'Saves', align: 'right', defaultDir: 'desc', render: (o) => fmt.ms(o.savings_ms) },
+    ], r.opportunities, { filter: false, initialSort: { key: 'savings_ms', dir: 'desc' }, label: 'Opportunities' }) : empty({ title: 'No opportunities reported', compact: true }) }),
+    (r.diagnostics || []).length ? card({ title: 'Diagnostics', body: h('ul', { class: 'check-list' }, r.diagnostics.map((d) => h('li', null, h('span', { class: 'ci no' }, icon('alert', 13)), h('div', null, h('div', null, d.title), d.display ? h('div', { class: 'small muted' }, d.display) : null)))) }) : null);
+}
+
+/* Rank tracker ------------------------------------------------------------ */
+
+async function pageRanks(ctx) {
+  append(ctx.root, pageHead('Rank Tracker', 'Google positions for your keywords from DataForSEO or SerpApi, with history, SERP features and the domains you compete with. Checks use your provider quota.'));
+  const area = h('div');
+  ctx.root.appendChild(area);
+  await withSitePicker(area, ctx, (siteId, body) => { clear(body); ranksPanel(siteId, body); });
+}
+
+function ranksPanel(siteId, el) {
+  const kpis = h('div'); const tableEl = h('div'); const compEl = h('div');
+  const location = input({ value: 'United States', 'aria-label': 'Location', style: { width: '180px' } });
+  const device = select([{ value: 'desktop', label: 'Desktop' }, { value: 'mobile', label: 'Mobile' }], 'desktop', { 'aria-label': 'Device', style: { width: 'auto' } });
+  const provider = select([{ value: '', label: 'Connected provider' }, { value: 'dataforseo', label: 'DataForSEO' }, { value: 'serpapi', label: 'SerpApi' }], '', { 'aria-label': 'Provider', style: { width: 'auto' } });
+  const checkBtn = btn('Check rankings now', { kind: 'primary', iconName: 'refresh' });
+  const out = h('div');
+  checkBtn.addEventListener('click', () => runBusy(checkBtn, async () => {
+    const r = await POST('/ranks/check', { site_id: siteId, location: location.value.trim() || 'United States', device: device.value, provider: provider.value || undefined });
+    const errs = (r.results || []).filter((x) => x.error);
+    mount(out, errs.length ? alertBox('warn', `${errs.length} of ${r.checked} checks failed`, errs[0].error) : alertBox('ok', `Checked ${r.checked} keywords with ${r.provider}`, r.note));
+    load();
+  }));
+  append(el,
+    card({ title: 'Check positions', body: h('div', { class: 'stack-sm' },
+      h('div', { class: 'row', style: { flexWrap: 'wrap' } }, h('label', { class: 'small muted' }, 'Location'), location, h('label', { class: 'small muted' }, 'Device'), device, h('label', { class: 'small muted' }, 'Provider'), provider, checkBtn),
+      h('div', { class: 'small muted' }, 'Checks every keyword saved for this site (Keywords page). Positions come from the provider; HEO never estimates them.'), out) }),
+    h('div', { class: 'mt-16' }, kpis), h('div', { class: 'mt-16' }, card({ title: 'Keywords', flush: true, body: tableEl })),
+    h('div', { class: 'mt-16' }, card({ title: 'Who you compete with in Google', sub: 'Domains in the top 20 of your tracked keywords', flush: true, body: compEl })));
+  async function load() {
+    try {
+      const [ov, comp] = await Promise.all([GET(`/ranks${qs({ site_id: siteId })}`), GET(`/ranks/competitors${qs({ site_id: siteId })}`)]);
+      mount(kpis, h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))' } },
+        kpiCard({ label: 'Tracked', value: NF.format(ov.keywords), iconName: 'keywords' }), kpiCard({ label: 'In top 100', value: NF.format(ov.ranked), iconName: 'list' }),
+        kpiCard({ label: 'Top 3', value: NF.format(ov.top3), iconName: 'zap' }), kpiCard({ label: 'Top 10', value: NF.format(ov.top10), iconName: 'activity' }),
+        kpiCard({ label: 'Avg position', value: ov.avg_position == null ? na('No ranked keywords yet') : String(ov.avg_position), iconName: 'analyze' })));
+      mount(tableEl, (ov.items || []).length ? dataTable([
+        { key: 'keyword', label: 'Keyword', render: (k) => h('span', { class: 'cell-main' }, k.keyword) },
+        { key: 'device', label: 'Device', render: (k) => h('span', { class: 'small' }, k.device) },
+        { key: 'position', label: 'Position', align: 'right', value: (k) => (k.position == null ? 999 : k.position), render: (k) => (k.position == null ? h('span', { class: 'faint', title: 'Not in the top 100' }, '—') : h('strong', null, String(k.position))) },
+        { key: 'change', label: 'Change', align: 'right', render: (k) => (k.change == null ? '' : k.change > 0 ? badge(`▲ ${k.change}`, 'ok') : k.change < 0 ? badge(`▼ ${-k.change}`, 'bad') : h('span', { class: 'faint' }, '=')) },
+        { key: 'trend', label: 'Trend', sortable: false, render: (k) => sparkline((k.history || []).map((x) => (x.position == null ? null : 101 - x.position)), { label: 'Position trend (up is better)' }) || '' },
+        { key: 'url', label: 'Ranking URL', render: (k) => (k.url ? h('a', { href: k.url, target: '_blank', rel: 'noopener noreferrer', class: 'small' }, fmt.host(k.url) + new URL(k.url).pathname) : '') },
+        { key: 'serp_features', label: 'SERP features', sortable: false, render: (k) => h('div', { class: 'chip-list' }, (k.serp_features || []).slice(0, 4).map((f) => h('span', { class: 'chip static neutral' }, f.replace(/_/g, ' ')))) },
+        { key: 'checked_at', label: 'Checked', render: (k) => fmt.time(k.checked_at) },
+      ], ov.items, { filterPlaceholder: 'Filter keywords…', initialSort: { key: 'position', dir: 'asc' }, label: 'Rankings' })
+        : empty({ iconName: 'keywords', title: 'No rank checks yet', text: 'Add keywords on the Keywords page, connect DataForSEO or SerpApi under Integrations, then press Check rankings now.', action: btn('Integrations', { href: '#/integrations' }), compact: true }));
+      mount(compEl, (comp.competitors || []).length ? dataTable([
+        { key: 'domain', label: 'Domain', render: (c) => h('span', { class: 'cell-main' }, c.domain) },
+        { key: 'shared_keywords', label: 'Shared keywords', align: 'right', defaultDir: 'desc' },
+        { key: 'avg_position', label: 'Their avg position', align: 'right' },
+      ], comp.competitors, { filter: false, initialSort: { key: 'shared_keywords', dir: 'desc' }, label: 'SERP competitors' }) : empty({ title: 'Appears after your first rank check', compact: true }));
+    } catch (err) { mount(tableEl, errorBox(err, load)); }
+  }
+  load();
+}
+
+/* Search & Traffic -------------------------------------------------------- */
+
+async function pageAnalytics(ctx) {
+  append(ctx.root, pageHead('Search & Traffic', 'Google Search Console, GA4 (including visits from AI assistants) and Bing Webmaster Tools for each site.'));
+  const area = h('div');
+  ctx.root.appendChild(area);
+  await withSitePicker(area, ctx, (siteId, body) => { clear(body); analyticsPanel(siteId, body, ctx); });
+}
+
+async function analyticsPanel(siteId, el, ctx) {
+  mount(el, loading(3));
+  let ints, links;
+  try { [ints, links] = await Promise.all([GET('/integrations'), GET(`/sites/${siteId}/links`)]); } catch (err) { mount(el, errorBox(err, () => analyticsPanel(siteId, el, ctx))); return; }
+  const g = ints.find((i) => i.name === 'google') || {}; const b = ints.find((i) => i.name === 'bing') || {};
+  if (!g.connected && !b.connected) {
+    mount(el, card({ body: empty({ iconName: 'link', title: 'Connect Google or Bing first', text: 'Add your Google OAuth client and press Connect Google, or add a Bing Webmaster API key. Then link this site to its properties here.', action: btn('Open Integrations', { kind: 'primary', href: '#/integrations' }) }) }));
+    return;
+  }
+  const linkCard = h('div');
+  const tabsEl = h('div', { class: 'mt-16' });
+  mount(el, linkCard, tabsEl);
+  const gscSel = select([{ value: '', label: 'Loading…' }], '', { 'aria-label': 'Search Console property' });
+  const gaSel = select([{ value: '', label: 'Loading…' }], '', { 'aria-label': 'GA4 property' });
+  const bingSel = select([{ value: '', label: 'Loading…' }], '', { 'aria-label': 'Bing site' });
+  const fill = (sel, items, cur, none) => { mount(sel, h('option', { value: '' }, none), items.map((x) => h('option', { value: x.value, selected: x.value === cur }, x.label))); };
+  if (g.connected) {
+    GET('/google/gsc-sites').then((l) => fill(gscSel, l.map((x) => ({ value: x.property, label: x.property })), links.gsc_property || '', 'Choose a property')).catch((e) => fill(gscSel, [], '', e.message));
+    GET('/google/ga4-properties').then((l) => fill(gaSel, l.map((x) => ({ value: x.property, label: `${x.name} (${x.account})` })), links.ga4_property || '', 'Choose a property')).catch((e) => fill(gaSel, [], '', e.message));
+  } else { fill(gscSel, [], '', 'Google not connected'); fill(gaSel, [], '', 'Google not connected'); }
+  if (b.connected) GET('/bing/sites').then((l) => fill(bingSel, l.map((x) => ({ value: x.site_url, label: x.site_url })), links.bing_site || '', 'Choose a site')).catch((e) => fill(bingSel, [], '', e.message));
+  else fill(bingSel, [], '', 'Bing not connected');
+  const saveBtn = btn('Save links', { kind: 'primary', size: 'sm', iconName: 'check' });
+  saveBtn.addEventListener('click', () => runBusy(saveBtn, async () => {
+    links = await PUT(`/sites/${siteId}/links`, { gsc_property: gscSel.value, ga4_property: gaSel.value, bing_site: bingSel.value });
+    toast('Site links saved', { type: 'success' }); renderTabs();
+  }));
+  mount(linkCard, card({ title: 'Link this site', sub: 'Pick which property belongs to this site', body: h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', alignItems: 'end' } },
+    field('Search Console', gscSel), field('GA4', gaSel), field('Bing Webmaster', bingSel), h('div', null, saveBtn)) }));
+
+  function renderTabs() {
+    mount(tabsEl, tabs([
+      { id: 'gsc', label: 'Search Console', render: (p) => gscTab(siteId, p, !!links.gsc_property) },
+      { id: 'ga4', label: 'GA4 & AI traffic', render: (p) => ga4Tab(siteId, p, !!links.ga4_property) },
+      { id: 'bing', label: 'Bing', render: (p) => bingTab(siteId, p, b.connected) },
+    ], ctx.query.tab || 'gsc', () => {}, { label: 'Data sources' }));
+  }
+  renderTabs();
+}
+
+function delta(cur, prev, { invert = false, pct = false } = {}) {
+  if (cur == null || prev == null || prev === 0) return null;
+  const d = pct ? (cur - prev) * 100 : ((cur - prev) / prev) * 100;
+  const good = invert ? d < 0 : d > 0;
+  return h('span', { class: `small ${good ? 'text-ok' : 'text-bad'}` }, `${d > 0 ? '+' : ''}${d.toFixed(1)}${pct ? ' pts' : '%'} vs previous`);
+}
+
+function gscTab(siteId, p, linked) {
+  if (!linked) { append(p, empty({ title: 'Choose the Search Console property above', compact: true })); return; }
+  const dim = select(['query', 'page', 'date', 'country', 'device'].map((d) => ({ value: d, label: d[0].toUpperCase() + d.slice(1) })), 'query', { 'aria-label': 'Group by', style: { width: 'auto' } });
+  const days = select([7, 28, 90, 180, 365].map((d) => ({ value: d, label: `Last ${d} days` })), 28, { 'aria-label': 'Period', style: { width: 'auto' } });
+  const out = h('div', { class: 'mt-16' });
+  const run = async () => {
+    mount(out, loading(4));
+    try {
+      const r = await POST('/analytics/gsc', { site_id: siteId, dimension: dim.value, days: Number(days.value), limit: 500 });
+      const t = r.totals || {}; const pv = r.previous_totals || {};
+      mount(out, h('div', { class: 'stack' },
+        h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))' } },
+          kpiCard({ label: 'Clicks', value: fmt.num(t.clicks), iconName: 'zap', foot: delta(t.clicks, pv.clicks) }),
+          kpiCard({ label: 'Impressions', value: fmt.num(t.impressions), iconName: 'visibility', foot: delta(t.impressions, pv.impressions) }),
+          kpiCard({ label: 'CTR', value: fmt.pct(t.ctr), iconName: 'activity', foot: delta(t.ctr, pv.ctr, { pct: true }) }),
+          kpiCard({ label: 'Avg position', value: t.position == null ? na() : t.position.toFixed(1), iconName: 'analyze', foot: delta(t.position, pv.position, { invert: true }) })),
+        h('div', { class: 'small muted' }, `${r.start} to ${r.end}, compared with ${r.previous.start} to ${r.previous.end}. ${r.source}.`),
+        card({ flush: true, body: dataTable([
+          { key: 'key', label: dim.value[0].toUpperCase() + dim.value.slice(1), render: (x) => h('span', { class: 'cell-main' }, x.key) },
+          { key: 'clicks', label: 'Clicks', align: 'right', defaultDir: 'desc', render: (x) => fmt.num(x.clicks) },
+          { key: 'prev_clicks', label: 'Before', align: 'right', render: (x) => (x.prev_clicks == null ? h('span', { class: 'faint' }, 'new') : fmt.num(x.prev_clicks)) },
+          { key: 'impressions', label: 'Impressions', align: 'right', render: (x) => fmt.num(x.impressions) },
+          { key: 'ctr', label: 'CTR', align: 'right', render: (x) => fmt.pct(x.ctr) },
+          { key: 'position', label: 'Position', align: 'right', render: (x) => (x.position == null ? '' : x.position.toFixed(1)) },
+        ], r.rows || [], { filterPlaceholder: 'Filter…', initialSort: { key: 'clicks', dir: 'desc' }, label: 'Search Console rows' }) })));
+    } catch (err) { mount(out, errorBox(err, run)); }
+  };
+  dim.addEventListener('change', run); days.addEventListener('change', run);
+  append(p, h('div', { class: 'row' }, h('label', { class: 'small muted' }, 'Group by'), dim, days), out);
+  run();
+}
+
+function ga4Tab(siteId, p, linked) {
+  if (!linked) { append(p, empty({ title: 'Choose the GA4 property above', compact: true })); return; }
+  const days = select([7, 28, 90, 180, 365].map((d) => ({ value: d, label: `Last ${d} days` })), 28, { 'aria-label': 'Period', style: { width: 'auto' } });
+  const out = h('div', { class: 'mt-16' });
+  const run = async () => {
+    mount(out, loading(4));
+    try {
+      const r = await POST('/analytics/ga4', { site_id: siteId, days: Number(days.value) });
+      mount(out, h('div', { class: 'stack' },
+        h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))' } },
+          kpiCard({ label: 'Sessions', value: fmt.num(r.sessions), iconName: 'activity' }),
+          kpiCard({ label: 'From AI assistants', value: fmt.num(r.ai_sessions), iconName: 'sparkle', foot: h('span', { class: 'small muted' }, `${fmt.pct(r.ai_share)} of all sessions`) })),
+        h('div', { class: 'grid g-main-side', style: { alignItems: 'start' } },
+          card({ title: 'AI assistants sending visitors', body: barChart((r.ai_by_assistant || []).map((a) => ({ label: a.assistant, value: a.sessions, highlight: true }))) }),
+          card({ title: 'Daily AI sessions', body: sparkline((r.ai_daily || []).map((d) => d.sessions), { width: 320, height: 80, label: 'AI sessions per day' }) || empty({ title: 'Not enough days with AI visits', compact: true }) })),
+        card({ title: 'Pages AI assistants send people to', flush: true, body: (r.ai_landing_pages || []).length ? dataTable([
+          { key: 'page', label: 'Landing page', render: (x) => h('span', { class: 'cell-main' }, x.page) },
+          { key: 'sessions', label: 'Sessions', align: 'right', defaultDir: 'desc', render: (x) => fmt.num(x.sessions) },
+        ], r.ai_landing_pages, { filter: false, initialSort: { key: 'sessions', dir: 'desc' }, label: 'AI landing pages' }) : empty({ title: 'No AI referral visits in this period', compact: true }) }),
+        card({ title: 'All sources', flush: true, body: dataTable([
+          { key: 'source', label: 'Source', render: (x) => h('span', { class: 'cell-main' }, x.source, x.ai_assistant ? h('span', { class: 'badge accent', style: { marginLeft: '6px' } }, x.ai_assistant) : null) },
+          { key: 'medium', label: 'Medium' },
+          { key: 'sessions', label: 'Sessions', align: 'right', defaultDir: 'desc', render: (x) => fmt.num(x.sessions) },
+          { key: 'engaged_sessions', label: 'Engaged', align: 'right', render: (x) => fmt.num(x.engaged_sessions) },
+          { key: 'key_events', label: 'Key events', align: 'right', render: (x) => fmt.num(x.key_events) },
+        ], r.sources || [], { filterPlaceholder: 'Filter sources…', initialSort: { key: 'sessions', dir: 'desc' }, label: 'Traffic sources' }) }),
+        h('div', { class: 'small muted' }, r.note)));
+    } catch (err) { mount(out, errorBox(err, run)); }
+  };
+  days.addEventListener('change', run);
+  append(p, h('div', { class: 'row' }, days), out);
+  run();
+}
+
+function bingTab(siteId, p, connected) {
+  if (!connected) { append(p, empty({ title: 'Add a Bing Webmaster API key under Integrations', action: btn('Integrations', { href: '#/integrations' }), compact: true })); return; }
+  const out = h('div');
+  const run = async () => {
+    mount(out, loading(3));
+    try {
+      const r = await POST('/analytics/bing', { site_id: siteId });
+      mount(out, h('div', { class: 'stack' }, h('div', { class: 'small muted' }, `${r.site_url} · ${r.source}`), card({ flush: true, body: dataTable([
+        { key: 'key', label: 'Query', render: (x) => h('span', { class: 'cell-main' }, x.key) },
+        { key: 'clicks', label: 'Clicks', align: 'right', defaultDir: 'desc', render: (x) => fmt.num(x.clicks) },
+        { key: 'impressions', label: 'Impressions', align: 'right', render: (x) => fmt.num(x.impressions) },
+        { key: 'ctr', label: 'CTR', align: 'right', render: (x) => fmt.pct(x.ctr) },
+        { key: 'position', label: 'Avg position', align: 'right' },
+      ], r.rows || [], { filterPlaceholder: 'Filter queries…', initialSort: { key: 'clicks', dir: 'desc' }, label: 'Bing queries' }) })));
+    } catch (err) { mount(out, errorBox(err, run)); }
+  };
+  append(p, out); run();
+}
+
+/* Crawl comparison ---------------------------------------------------------- */
+
+async function pageCompare(ctx) {
+  ctx.crumbs([{ label: 'Crawler', href: '#/crawls' }, { label: 'Compare crawls' }]);
+  append(ctx.root, pageHead('Compare crawls', 'What got fixed, what is new, and which pages changed between two crawls of the same site.'));
+  const crawls = (await GET('/crawls')).filter((c) => c.status === 'done' || c.status === 'cancelled');
+  await store.getSites();
+  if (crawls.length < 2) { append(ctx.root, card({ body: empty({ iconName: 'crawl', title: 'You need two finished crawls of a site', text: 'Crawl the site again after making changes, then compare.', action: btn('Crawler', { href: '#/crawls', kind: 'primary' }) }) })); return; }
+  const after = Number(ctx.query.after) || crawls[0].id;
+  const afterCrawl = crawls.find((c) => c.id === after) || crawls[0];
+  const sameSite = crawls.filter((c) => c.site_id === afterCrawl.site_id);
+  const before = Number(ctx.query.before) || (sameSite.find((c) => c.id < afterCrawl.id) || sameSite[sameSite.length - 1]).id;
+  const opt = (c) => ({ value: c.id, label: `#${c.id} · ${store.siteLabel(c.site_id)} · ${fmt.date(c.started_at)} · score ${c.score ?? '—'}` });
+  const bSel = select(crawls.map(opt), before, { 'aria-label': 'Before' }); const aSel = select(crawls.map(opt), afterCrawl.id, { 'aria-label': 'After' });
+  const out = h('div', { class: 'mt-16' });
+  const run = async () => {
+    replaceHash(`#/compare?before=${bSel.value}&after=${aSel.value}`);
+    mount(out, loading(4));
+    try {
+      const r = await GET(`/crawls/compare${qs({ before: bSel.value, after: aSel.value })}`);
+      const ch = r.score_change;
+      mount(out, h('div', { class: 'stack' },
+        h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))' } },
+          kpiCard({ label: 'Health score', value: `${r.before.score ?? '—'} → ${r.after.score ?? '—'}`, iconName: 'activity', foot: ch == null ? null : h('span', { class: ch >= 0 ? 'text-ok small' : 'text-bad small' }, `${ch >= 0 ? '+' : ''}${ch}`) }),
+          kpiCard({ label: 'Fixed', value: NF.format(r.fixed.length), iconName: 'check' }), kpiCard({ label: 'New issues', value: NF.format(r.new.length), iconName: 'alert' }),
+          kpiCard({ label: 'Pages added / removed', value: `${r.pages_added.length} / ${r.pages_removed.length}`, iconName: 'pages' })),
+        tabs([
+          { id: 'new', label: 'New issues', count: r.new.length, render: (p) => append(p, card({ body: findingsView(r.new, { emptyText: 'No new issues.' }) })) },
+          { id: 'fixed', label: 'Fixed', count: r.fixed.length, render: (p) => append(p, card({ body: findingsView(r.fixed, { emptyText: 'Nothing fixed between these crawls.' }) })) },
+          { id: 'pages', label: 'Pages', count: r.pages_added.length + r.pages_removed.length + r.status_changed.length, render: (p) => append(p, card({ body: h('div', { class: 'stack-sm' },
+            h('h4', null, 'Added'), r.pages_added.length ? h('ul', null, r.pages_added.map((u) => h('li', { class: 'small' }, u))) : h('div', { class: 'faint small' }, 'None'),
+            h('h4', null, 'Removed'), r.pages_removed.length ? h('ul', null, r.pages_removed.map((u) => h('li', { class: 'small' }, u))) : h('div', { class: 'faint small' }, 'None'),
+            h('h4', null, 'Status changed'), r.status_changed.length ? h('ul', null, r.status_changed.map((x) => h('li', { class: 'small' }, `${x.url}: ${x.before} → ${x.after}`))) : h('div', { class: 'faint small' }, 'None')) })) },
+        ], 'new', () => {}, { label: 'Comparison' })));
+    } catch (err) { mount(out, errorBox(err, run)); }
+  };
+  bSel.addEventListener('change', run); aSel.addEventListener('change', run);
+  append(ctx.root, card({ body: h('div', { class: 'grid', style: { gridTemplateColumns: '1fr 1fr', alignItems: 'end' } }, field('Before', bSel), field('After', aSel)) }), out);
+  run();
 }
 
 /* -------------------------------------------------------------------------

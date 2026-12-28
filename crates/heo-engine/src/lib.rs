@@ -20,6 +20,13 @@ pub mod automation;
 pub mod mcp;
 pub mod app;
 pub mod findings;
+pub mod integrations;
+pub mod cwv;
+pub mod render;
+pub mod rank;
+pub mod google;
+pub mod compare;
+pub mod xlsx;
 
 pub use app::App;
 

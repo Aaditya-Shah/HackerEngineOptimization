@@ -49,13 +49,15 @@ enum Cmd {
         #[arg(long)] no_robots: bool,
         /// Allow private/loopback addresses (local dev sites)
         #[arg(long)] allow_private: bool,
+        /// Render pages with the installed Edge/Chrome (JavaScript sites; slower)
+        #[arg(long)] render_js: bool,
         /// Exit with code 3 if any finding is at or above this severity (CI gate)
         #[arg(long, value_parser = ["critical", "high", "medium", "low"])] fail_on: Option<String>,
     },
     /// List a crawl's findings
     Findings { crawl_id: i64, #[arg(long)] severity: Option<String>, #[arg(long)] code: Option<String> },
     /// Export a crawl report
-    Report { crawl_id: i64, #[arg(long, default_value = "html", value_parser = ["html", "md", "json", "csv"])] format: String, #[arg(short, long)] output: Option<std::path::PathBuf> },
+    Report { crawl_id: i64, #[arg(long, default_value = "html", value_parser = ["html", "md", "json", "csv", "xlsx", "pdf"])] format: String, #[arg(short, long)] output: Option<std::path::PathBuf> },
     /// Audit one page (SEO + AEO + GEO) without a crawl
     Audit { url: String, #[arg(long)] allow_private: bool },
     /// Answer Engine Optimization
@@ -74,15 +76,57 @@ enum Cmd {
     #[command(subcommand)] Mcp(McpCmd),
     /// Scheduled automations
     #[command(subcommand)] Automation(AutoCmd),
+    /// Data provider connections (PageSpeed, DataForSEO, SerpApi, Google, Bing)
+    #[command(subcommand)] Integration(IntCmd),
+    /// Google sign-in for Search Console and GA4
+    #[command(subcommand)] Google(GoogleCmd),
+    /// Search Console performance for a site
+    Gsc { site: i64, #[arg(long, default_value = "query", value_parser = ["query", "page", "date", "country", "device"])] dimension: String, #[arg(long, default_value_t = 28)] days: i64, #[arg(long, default_value_t = 50)] limit: i64 },
+    /// GA4 traffic by source with AI assistant referrals
+    Ga4 { site: i64, #[arg(long, default_value_t = 28)] days: i64 },
+    /// Bing Webmaster queries
+    Bing { site: i64 },
+    /// Core Web Vitals (PageSpeed Insights or local Lighthouse)
+    Cwv { url: String, #[arg(long, default_value = "mobile", value_parser = ["mobile", "desktop"])] strategy: String, #[arg(long, default_value = "auto", value_parser = ["auto", "pagespeed", "lighthouse"])] source: String },
+    /// Rank tracking (DataForSEO or SerpApi)
+    #[command(subcommand)] Rank(RankCmd),
+    /// Compare two crawls of the same site
+    Compare { before: i64, after: i64 },
     /// Shell completions (bash, zsh, fish, powershell, elvish)
     Completions { shell: clap_complete::Shell },
 }
 
 #[derive(Subcommand)]
+enum IntCmd {
+    List,
+    /// e.g. heo integration set dataforseo --field login=me@x.test --field password=...  (or --field-env password=DFS_PASS)
+    Set { name: String, #[arg(long = "field")] fields: Vec<String>, #[arg(long = "field-env")] field_env: Vec<String> },
+    Test { name: String },
+    Remove { name: String },
+}
+#[derive(Subcommand)]
+enum GoogleCmd {
+    /// Open Google sign-in in your browser and save the connection
+    Connect,
+    /// Search Console properties you can read
+    Sites,
+    /// GA4 properties you can read
+    Properties,
+}
+#[derive(Subcommand)]
+enum RankCmd {
+    Check { #[arg(long)] site: i64, #[arg(long = "keyword")] keywords: Vec<String>, #[arg(long, default_value = "United States")] location: String, #[arg(long, default_value = "en")] language: String,
+            #[arg(long, default_value = "desktop", value_parser = ["desktop", "mobile"])] device: String, #[arg(long, value_parser = ["dataforseo", "serpapi"])] provider: Option<String> },
+    Show { #[arg(long)] site: i64 },
+    Competitors { #[arg(long)] site: i64 },
+}
+#[derive(Subcommand)]
 enum SiteCmd {
     Add { url: String, #[arg(long)] name: Option<String>, #[arg(long)] brand: Option<String>, #[arg(long, value_delimiter = ',')] competitors: Vec<String>, #[arg(long, value_delimiter = ',')] aliases: Vec<String> },
     List,
     Remove { id: i64, #[arg(long)] yes: bool },
+    /// Link a site to its Search Console property, GA4 property and Bing site
+    Link { id: i64, #[arg(long)] gsc: Option<String>, #[arg(long)] ga4: Option<String>, #[arg(long)] bing: Option<String> },
 }
 #[derive(Subcommand)]
 enum AeoCmd { /// AEO audit of a page
@@ -128,6 +172,8 @@ enum KwCmd {
     List { #[arg(long)] site: i64 },
     Cluster { #[arg(long)] site: i64 },
     Cannibalization { #[arg(long)] site: i64 },
+    /// Fill search volume, CPC and difficulty from DataForSEO
+    Data { #[arg(long)] site: i64, #[arg(long, default_value = "United States")] location: String, #[arg(long, default_value = "en")] language: String },
 }
 #[derive(Subcommand)]
 enum ProvCmd {
@@ -226,10 +272,11 @@ async fn run(cli: &Cli) -> Result<i32> {
         Cmd::Site(c) => match c {
             SiteCmd::Add { url, name, brand, competitors, aliases } => { let v = app.create_site(&json!({"url": url, "name": name, "brand": brand, "competitors": competitors, "aliases": aliases}))?; out(cli, &v, |v| println!("Added site #{} {}", v["id"], v["url"].as_str().unwrap_or(""))); }
             SiteCmd::List => { let v = json!(app.list_sites()?); out(cli, &v, |v| for s in v.as_array().unwrap() { println!("#{:<4} {:<40} brand: {:<20} last score: {}", s["id"], s["url"].as_str().unwrap_or(""), s["brand"].as_str().unwrap_or(""), s["last_score"]); }); }
+            SiteCmd::Link { id, gsc, ga4, bing } => out(cli, &app.set_site_links(*id, &json!({"gsc_property": gsc, "ga4_property": ga4, "bing_site": bing}))?, |v| println!("Site #{id} links: {v}")),
             SiteCmd::Remove { id, yes } => { if !yes { bail!("this deletes the site and all its data; add --yes to confirm"); } out(cli, &app.delete_site(*id)?, |_| println!("Removed site #{id}")); }
         },
-        Cmd::Crawl { url, max_pages, depth, concurrency, delay_ms, no_robots, allow_private, fail_on } => {
-            let id = app.create_crawl(&json!({"url": url, "max_pages": max_pages, "max_depth": depth, "concurrency": concurrency, "delay_ms": delay_ms, "respect_robots": !no_robots, "allow_private": *allow_private || cli.local}))?;
+        Cmd::Crawl { url, max_pages, depth, concurrency, delay_ms, no_robots, allow_private, render_js, fail_on } => {
+            let id = app.create_crawl(&json!({"url": url, "max_pages": max_pages, "max_depth": depth, "concurrency": concurrency, "delay_ms": delay_ms, "respect_robots": !no_robots, "allow_private": *allow_private || cli.local, "render_js": render_js}))?;
             let mut rx = app.events.subscribe();
             let quiet = cli.quiet || cli.json;
             let h = tokio::spawn(crawl::run(app.clone(), id));
@@ -258,8 +305,8 @@ async fn run(cli: &Cli) -> Result<i32> {
         }
         Cmd::Findings { crawl_id, severity, code } => out(cli, &app.findings(*crawl_id, severity.as_deref(), code.as_deref())?, print_findings),
         Cmd::Report { crawl_id, format, output } => {
-            let (_, name, body) = app.report(*crawl_id, format)?;
-            match output { Some(p) => { std::fs::write(p, &body)?; if !cli.quiet { eprintln!("Saved {}", p.display()); } } None if format == "html" => { std::fs::write(&name, &body)?; eprintln!("Saved {name}"); } None => { std::io::stdout().write_all(&body)?; } }
+            let (_, name, body) = app.report_any(*crawl_id, format).await?;
+            match output { Some(p) => { std::fs::write(p, &body)?; if !cli.quiet { eprintln!("Saved {}", p.display()); } } None if matches!(format.as_str(), "html" | "xlsx" | "pdf") => { std::fs::write(&name, &body)?; eprintln!("Saved {name}"); } None => { std::io::stdout().write_all(&body)?; } }
         }
         Cmd::Audit { url, allow_private } => {
             let v = app.analyze_page(url, Some(*allow_private || cli.local)).await?;
@@ -348,6 +395,7 @@ async fn run(cli: &Cli) -> Result<i32> {
             KwCmd::Import { site, file } => out(cli, &app.import_keywords(&json!({"site_id": site, "csv": std::fs::read_to_string(file)?}))?, |v| println!("Imported {} keywords", v["imported"])),
             KwCmd::List { site } => { let v = json!(app.list_keywords(*site)?); out(cli, &v, |v| for k in v.as_array().unwrap() { println!("{:<45} {:<14} {}{}", k["keyword"].as_str().unwrap_or(""), k["intent"].as_str().unwrap_or(""), if k["is_question"] == true { "question " } else { "" }, k["volume"].as_i64().map(|x| format!("vol {x}")).unwrap_or_else(|| "vol — (no data provider)".into())); }); }
             KwCmd::Cluster { site } => out(cli, &app.cluster_keywords(*site)?, |v| for c in v["clusters"].as_array().unwrap() { println!("■ {} ({})", c["label"].as_str().unwrap_or(""), c["keywords"].as_array().map(|a| a.len()).unwrap_or(0)); for k in c["keywords"].as_array().unwrap() { println!("    {}", k.as_str().unwrap_or("")); } }),
+            KwCmd::Data { site, location, language } => out(cli, &app.keyword_data(&json!({"site_id": site, "location": location, "language": language})).await?, |v| println!("Updated {} keywords from {}", v["updated"], v["source"].as_str().unwrap_or(""))),
             KwCmd::Cannibalization { site } => out(cli, &app.cannibalization(*site)?, |v| { let a = v.as_array().cloned().unwrap_or_default(); if a.is_empty() { println!("No cannibalization found in the latest crawl."); } for c in a { println!("{}\n    {}", c["keyword"].as_str().unwrap_or(""), c["pages"].as_array().unwrap().iter().filter_map(|p| p.as_str()).collect::<Vec<_>>().join("\n    ")); } }),
         },
         Cmd::Provider(p) => match p {
@@ -383,6 +431,80 @@ async fn run(cli: &Cli) -> Result<i32> {
                 println!("{}", serde_json::to_string_pretty(&v)?);
             }
         },
+        Cmd::Integration(i) => match i {
+            IntCmd::List => { let v = json!(app.list_integrations()?); out(cli, &v, |v| for i in v.as_array().unwrap() { println!("{} {:<16} {:<36} {}", if i["connected"] == true { "✔" } else { "·" }, i["name"].as_str().unwrap_or(""), i["title"].as_str().unwrap_or(""), i["gives"].as_str().unwrap_or("")); }); }
+            IntCmd::Set { name, fields, field_env } => {
+                let mut m = serde_json::Map::new();
+                for f in fields { let (k, v) = f.split_once('=').ok_or_else(|| anyhow::anyhow!("--field must be key=value"))?; m.insert(k.into(), json!(v)); }
+                for f in field_env { let (k, e) = f.split_once('=').ok_or_else(|| anyhow::anyhow!("--field-env must be key=ENV_VAR"))?; m.insert(k.into(), json!(std::env::var(e).with_context(|| format!("environment variable {e} is not set"))?)); }
+                out(cli, &app.set_integration(name, &Value::Object(m))?, |v| println!("Saved {} (stored encrypted). Configured: {}", v["title"].as_str().unwrap_or(""), v["configured"]));
+            }
+            IntCmd::Test { name } => { let v = app.test_integration(name).await?; out(cli, &v, |v| println!("{} {}", if v["ok"] == true { "✔" } else { "✘" }, v["message"].as_str().unwrap_or(""))); if v["ok"] != true { return Ok(1); } }
+            IntCmd::Remove { name } => out(cli, &app.delete_integration(name)?, |_| println!("Removed {name}")),
+        },
+        Cmd::Google(g) => match g {
+            GoogleCmd::Connect => {
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+                let port = listener.local_addr()?.port();
+                let auth = app.google_auth_url(&format!("http://127.0.0.1:{port}/oauth/google/callback"))?;
+                let u = auth["auth_url"].as_str().unwrap_or("").to_string();
+                eprintln!("Opening Google sign-in in your browser. If it does not open, visit:\n{u}");
+                let _ = open::that(&u);
+                let (mut sock, _) = tokio::time::timeout(std::time::Duration::from_secs(300), listener.accept()).await.context("timed out waiting for Google sign-in")??;
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let mut buf = vec![0u8; 8192]; let n = sock.read(&mut buf).await?;
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let path = req.split_whitespace().nth(1).unwrap_or("");
+                let q: std::collections::HashMap<String, String> = url::Url::parse(&format!("http://x{path}"))?.query_pairs().into_owned().collect();
+                let res = match q.get("error") { Some(e) => Err(anyhow::anyhow!("Google sign-in was cancelled: {e}")), None => app.google_finish(q.get("code").map(|s| s.as_str()).unwrap_or(""), q.get("state").map(|s| s.as_str()).unwrap_or("")).await };
+                let msg = if res.is_ok() { "Google is connected. You can close this tab and go back to HEO." } else { "Google sign-in failed. Go back to the terminal for details." };
+                let _ = sock.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<!doctype html><body style=\"font:16px system-ui;text-align:center;padding-top:20vh\"><h2>{msg}</h2></body>").as_bytes()).await;
+                res?;
+                println!("✔ Google connected. Next: heo google sites  →  heo site link <id> --gsc <property>");
+            }
+            GoogleCmd::Sites => out(cli, &heo_engine::google::gsc_sites(&app).await?, |v| for s in v.as_array().unwrap() { println!("{:<50} {}", s["property"].as_str().unwrap_or(""), s["permission"].as_str().unwrap_or("")); }),
+            GoogleCmd::Properties => out(cli, &app.ga4_properties().await?, |v| for p in v.as_array().unwrap() { println!("{:<22} {:<40} {}", p["property"].as_str().unwrap_or(""), p["name"].as_str().unwrap_or(""), p["account"].as_str().unwrap_or("")); }),
+        },
+        Cmd::Gsc { site, dimension, days, limit } => out(cli, &app.gsc_performance(&json!({"site_id": site, "dimension": dimension, "days": days, "limit": limit})).await?, |v| {
+            let t = &v["totals"]; let p = &v["previous_totals"];
+            println!("{} · {} to {} (vs {} to {})", v["property"].as_str().unwrap_or(""), v["start"].as_str().unwrap_or(""), v["end"].as_str().unwrap_or(""), v["previous"]["start"].as_str().unwrap_or(""), v["previous"]["end"].as_str().unwrap_or(""));
+            println!("Clicks {} (was {}) · Impressions {} (was {}) · CTR {:.2}% · Avg position {:.1}", t["clicks"], p["clicks"], t["impressions"], p["impressions"], t["ctr"].as_f64().unwrap_or(0.0) * 100.0, t["position"].as_f64().unwrap_or(0.0));
+            for r in v["rows"].as_array().cloned().unwrap_or_default() { println!("  {:<60} {:>7} clicks {:>9} impr  pos {:>5.1}", r["key"].as_str().unwrap_or("").chars().take(60).collect::<String>(), r["clicks"], r["impressions"], r["position"].as_f64().unwrap_or(0.0)); }
+        }),
+        Cmd::Ga4 { site, days } => out(cli, &app.ga4_traffic(&json!({"site_id": site, "days": days})).await?, |v| {
+            println!("{} sessions in {} days · from AI assistants: {} ({:.1}%)", v["sessions"], v["days"], v["ai_sessions"], v["ai_share"].as_f64().unwrap_or(0.0) * 100.0);
+            for a in v["ai_by_assistant"].as_array().cloned().unwrap_or_default() { println!("  {:<14} {}", a["assistant"].as_str().unwrap_or(""), a["sessions"]); }
+            println!("Top sources:"); for s in v["sources"].as_array().cloned().unwrap_or_default().into_iter().take(15) { println!("  {:<36} {:<10} {:>8}", s["source"].as_str().unwrap_or(""), s["medium"].as_str().unwrap_or(""), s["sessions"]); }
+        }),
+        Cmd::Bing { site } => out(cli, &app.bing_queries(&json!({"site_id": site})).await?, |v| for r in v["rows"].as_array().cloned().unwrap_or_default().into_iter().take(50) { println!("  {:<60} {:>6} clicks {:>8} impr  pos {}", r["key"].as_str().unwrap_or(""), r["clicks"], r["impressions"], r["position"]); }),
+        Cmd::Cwv { url, strategy, source } => out(cli, &app.core_web_vitals(&json!({"url": url, "strategy": strategy, "source": source})).await?, |v| {
+            println!("{} · {} · source: {}", v["url"].as_str().unwrap_or(""), v["strategy"].as_str().unwrap_or(""), v["source"].as_str().unwrap_or(""));
+            println!("{}", v["field_note"].as_str().unwrap_or(""));
+            if let Some(m) = v["field"]["metrics"].as_object() { for (k, x) in m { println!("  {:<5} p75 {:>8} {:<3} {}", k, x["p75"], x["unit"].as_str().unwrap_or(""), x["rating"].as_str().unwrap_or("")); } }
+            let l = &v["lab"]; println!("Lab: performance {} · SEO {} · accessibility {} · best practices {} · LCP {} ms · CLS {} · TBT {} ms", l["performance"], l["seo"], l["accessibility"], l["best_practices"], l["lcp_ms"].as_f64().map(|x| x.round()).unwrap_or(0.0), l["cls"], l["tbt_ms"].as_f64().map(|x| x.round()).unwrap_or(0.0));
+            for o in v["opportunities"].as_array().cloned().unwrap_or_default() { println!("  → {} (save ~{} ms)", o["title"].as_str().unwrap_or(""), o["savings_ms"].as_f64().map(|x| x.round()).unwrap_or(0.0)); }
+        }),
+        Cmd::Rank(r) => match r {
+            RankCmd::Check { site, keywords, location, language, device, provider } => out(cli, &app.check_ranks(&json!({"site_id": site, "keywords": keywords, "location": location, "language": language, "device": device, "provider": provider})).await?, |v| {
+                println!("{} · {} · {}", v["provider"].as_str().unwrap_or(""), v["location"].as_str().unwrap_or(""), v["device"].as_str().unwrap_or(""));
+                for r in v["results"].as_array().cloned().unwrap_or_default() {
+                    let pos = r["position"].as_i64().map(|p| p.to_string()).unwrap_or_else(|| "—".into());
+                    let ch = r["change"].as_i64().map(|c| if c > 0 { format!("▲{c}") } else if c < 0 { format!("▼{}", -c) } else { "=".into() }).unwrap_or_default();
+                    println!("  {:<45} {:>4} {:<5} {}{}", r["keyword"].as_str().unwrap_or(""), pos, ch, r["url"].as_str().unwrap_or(""), r["error"].as_str().map(|e| format!(" error: {e}")).unwrap_or_default());
+                }
+            }),
+            RankCmd::Show { site } => out(cli, &app.rank_overview(*site)?, |v| {
+                println!("{} keywords · {} ranked · top 3: {} · top 10: {} · avg position {}", v["keywords"], v["ranked"], v["top3"], v["top10"], v["avg_position"]);
+                for i in v["items"].as_array().cloned().unwrap_or_default() { println!("  {:<45} {:<8} {:>4} {}", i["keyword"].as_str().unwrap_or(""), i["device"].as_str().unwrap_or(""), i["position"].as_i64().map(|p| p.to_string()).unwrap_or_else(|| "—".into()), i["checked_at"].as_str().unwrap_or("")); }
+            }),
+            RankCmd::Competitors { site } => out(cli, &app.serp_competitors(*site)?, |v| for c in v["competitors"].as_array().cloned().unwrap_or_default() { println!("  {:<36} shares {:>3} keywords · avg position {}", c["domain"].as_str().unwrap_or(""), c["shared_keywords"], c["avg_position"]); }),
+        },
+        Cmd::Compare { before, after } => out(cli, &app.compare_crawls(*before, *after)?, |v| {
+            println!("Crawl #{} → #{}: score {} → {} ({:+})", v["before"]["id"], v["after"]["id"], v["before"]["score"], v["after"]["score"], v["score_change"].as_i64().unwrap_or(0));
+            println!("Fixed: {} · New: {} · Pages added: {} · removed: {} · status changed: {}", v["fixed"].as_array().map(|a| a.len()).unwrap_or(0), v["new"].as_array().map(|a| a.len()).unwrap_or(0), v["pages_added"].as_array().map(|a| a.len()).unwrap_or(0), v["pages_removed"].as_array().map(|a| a.len()).unwrap_or(0), v["status_changed"].as_array().map(|a| a.len()).unwrap_or(0));
+            for f in v["new"].as_array().cloned().unwrap_or_default().into_iter().take(30) { println!("  + [{}] {} — {}", f["severity"].as_str().unwrap_or(""), f["title"].as_str().unwrap_or(""), f["url"].as_str().unwrap_or("")); }
+            for f in v["fixed"].as_array().cloned().unwrap_or_default().into_iter().take(30) { println!("  ✓ [{}] {} — {}", f["severity"].as_str().unwrap_or(""), f["title"].as_str().unwrap_or(""), f["url"].as_str().unwrap_or("")); }
+        }),
         Cmd::Automation(a) => match a {
             AutoCmd::Add { site, name, steps, every_hours, providers } => out(cli, &app.create_automation(&json!({"site_id": site, "name": name, "steps": steps, "every_hours": every_hours, "provider_ids": providers}))?, |v| println!("Automation #{} created; next run {} (runs while `heo serve` or `heo app` is open)", v["id"], v["next_run_at"].as_str().unwrap_or(""))),
             AutoCmd::List => { let v = json!(app.list_automations()?); out(cli, &v, |v| for x in v.as_array().unwrap() { println!("#{:<3} {:<24} site #{} every {}h steps {} enabled {} last {}", x["id"], x["name"].as_str().unwrap_or(""), x["site_id"], x["every_hours"], x["steps"], x["enabled"], x["last_status"]); }); }

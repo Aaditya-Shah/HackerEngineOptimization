@@ -41,6 +41,9 @@ pub fn page_checks(p: &PageRecord) -> Vec<Finding> {
         if prev > 0 && h.level > prev + 1 { out.push(make("heading_skip", fu, format!("H{prev} followed by H{}: \"{}\"", h.level, h.text))); break; }
         prev = h.level;
     }
+    if let (true, Some(raw)) = (p.rendered, p.raw_word_count) {
+        if raw < 30 && p.word_count >= 150 { out.push(make("js_only_content", fu, format!("{raw} words in the raw HTML, {} after JavaScript ran", p.word_count))); }
+    }
     if p.indexable && p.word_count < 200 {
         if p.word_count < 30 && p.script_count >= 3 { out.push(make("js_only_content", fu, format!("{} words of text in the HTML and {} scripts", p.word_count, p.script_count))); }
         else { out.push(make("thin_content", fu, format!("{} words", p.word_count))); }

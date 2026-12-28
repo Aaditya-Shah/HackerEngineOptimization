@@ -43,6 +43,19 @@ CREATE TABLE automations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, site_id IN
 CREATE TABLE automation_runs (id INTEGER PRIMARY KEY, automation_id INTEGER NOT NULL REFERENCES automations(id) ON DELETE CASCADE, status TEXT NOT NULL, started_at TEXT NOT NULL,
   finished_at TEXT, log TEXT NOT NULL DEFAULT '[]');
 "#,
+r#"
+CREATE TABLE integrations (name TEXT PRIMARY KEY, data_sealed TEXT NOT NULL, meta TEXT NOT NULL DEFAULT '{}', updated_at TEXT NOT NULL);
+CREATE TABLE cwv_results (id INTEGER PRIMARY KEY, site_id INTEGER REFERENCES sites(id) ON DELETE CASCADE, url TEXT NOT NULL, strategy TEXT NOT NULL, source TEXT NOT NULL,
+  data TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE INDEX cwv_site ON cwv_results(site_id, url);
+CREATE TABLE rank_checks (id INTEGER PRIMARY KEY, site_id INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE, keyword TEXT NOT NULL, provider TEXT NOT NULL,
+  location TEXT NOT NULL DEFAULT '', device TEXT NOT NULL DEFAULT 'desktop', position INTEGER, url TEXT, features TEXT NOT NULL DEFAULT '[]', top TEXT NOT NULL DEFAULT '[]',
+  error TEXT, checked_at TEXT NOT NULL);
+CREATE INDEX rank_site_kw ON rank_checks(site_id, keyword, checked_at);
+ALTER TABLE sites ADD COLUMN links TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE keywords ADD COLUMN cpc REAL;
+ALTER TABLE keywords ADD COLUMN data_updated_at TEXT;
+"#,
 ];
 
 impl Db {

@@ -4,7 +4,7 @@ One Rust platform for **SEO, AEO (answer engines) and GEO (generative engines / 
 
 Made by **Aaditya Shah** · [LinkedIn](https://www.linkedin.com/in/skillaaditya/) · [GitHub](https://github.com/Aaditya-Shah)
 
-> Version 0.1.0 — stage 1. See [docs/IMPLEMENTATION_ROADMAP.md](docs/IMPLEMENTATION_ROADMAP.md) for the honest feature matrix: what works, what is an adapter waiting for keys, and what is planned.
+> Version 0.2.0 — stage 2. See [docs/IMPLEMENTATION_ROADMAP.md](docs/IMPLEMENTATION_ROADMAP.md) for the honest feature matrix: what works, what is an adapter waiting for keys, and what is planned.
 
 ## What it does today
 
@@ -19,8 +19,14 @@ Made by **Aaditya Shah** · [LinkedIn](https://www.linkedin.com/in/skillaaditya/
 | **llms.txt** | Generator (only links HEO actually crawled), llms-full.txt (Markdown of each page), validator (llmstxt.org; legacy "Optional" accepted, v2.1 "Base URL:" understood) |
 | **Structured data** | Generator for 12 schema.org types, validator for required/recommended properties |
 | **Keywords** | Import (CSV), intent and question labels, clustering, cannibalization against the latest crawl. Volume/difficulty stay empty unless a data provider fills them — no invented numbers |
-| **Reports** | HTML (self-contained), Markdown, JSON, CSV |
-| **MCP server** | stdio + Streamable HTTP, 30 tools with JSON schemas and validation, resources + templates, prompts, progress notifications, structured output, write-permission switch, destructive tools need `confirm=true`, session ids, Origin/Host validation, bearer token |
+| **Core Web Vitals** | Real-user CrUX field data (LCP, INP, CLS, FCP, TTFB, 75th percentile) and Lighthouse lab scores with the biggest opportunities, via PageSpeed Insights or the local Lighthouse CLI; history per URL |
+| **Rank tracking** | Google organic positions (top 100), SERP features (featured snippet, People Also Ask, local pack, AI Overview, video…), history, change, SERP competitors, through DataForSEO or SerpApi with your key |
+| **Keyword data** | Search volume, CPC and difficulty from DataForSEO (only when connected) |
+| **Search Console / GA4 / Bing** | Google sign-in (your OAuth client, PKCE, loopback): clicks, impressions, CTR, position by query/page/date/country/device vs the previous period; GA4 sessions by source with **AI assistant referrals** (ChatGPT, Perplexity, Gemini, Copilot, Claude…), daily AI trend and AI landing pages; Bing queries |
+| **JavaScript rendering** | Optional crawl mode that renders pages with the installed Edge/Chrome and flags content that only appears after JavaScript |
+| **Crawl comparison** | Fixed vs new issues, score change, pages added/removed, status changes |
+| **Reports** | HTML (self-contained), PDF (printed by your Edge/Chrome), Excel (Summary, Findings, Pages), Markdown, JSON, CSV |
+| **MCP server** | stdio + Streamable HTTP, 40 tools with JSON schemas and validation, resources + templates, prompts, progress notifications, structured output, write-permission switch, destructive tools need `confirm=true`, session ids, Origin/Host validation, bearer token |
 | **MCP client** | Connect external servers over stdio or HTTP (SSE responses parsed), list tools/resources/prompts, call tools, call log; optional **bridge** re-exposes chosen external tools through HEO's own MCP server as `ext__<server>__<tool>` |
 | **Automations** | Crawl → report → llms.txt draft → AI access → visibility, every N hours, stored in the DB (survive restarts), run logs |
 | **Desktop app** | macOS/Windows-style UI (light/dark, command palette Ctrl/Cmd+K, keyboard shortcuts, live progress) opened in its own app window |
@@ -30,7 +36,7 @@ HEO never publishes changes to your website. It produces findings, drafts and JS
 
 ## Install
 
-Windows: unzip `HEO-0.1.0-windows-x64.zip`, double-click **heo-desktop.exe** (opens the app window), or use **heo.exe** in a terminal.
+Windows: unzip `HEO-0.2.0-windows-x64.zip`, double-click **heo-desktop.exe** (opens the app window), or use **heo.exe** in a terminal.
 Linux: unzip, run `./heo app` or `./heo --help`.
 From source: `cargo build --release` (Rust 1.80+). See [QUICKSTART.md](QUICKSTART.md).
 
@@ -53,6 +59,16 @@ heo keyword import --site 1 keywords.csv && heo keyword cluster --site 1
 heo provider add --kind perplexity --key-env PPLX_API_KEY
 heo geo prompts generate --site 1 --category "project management software"
 heo geo visibility run --site 1 --provider 1 --samples 2
+heo cwv https://example.com --strategy mobile                  # Core Web Vitals
+heo integration set dataforseo --field login=you@example.com --field-env password=DFS_PASSWORD
+heo rank check --site 1 --location "United States" --device mobile
+heo rank show --site 1 && heo rank competitors --site 1
+heo keyword data --site 1                                          # volume, CPC, difficulty
+heo integration set google --field client_id=... --field-env client_secret=GOOGLE_SECRET
+heo google connect && heo google sites && heo site link 1 --gsc sc-domain:example.com --ga4 properties/123
+heo gsc 1 --dimension page --days 90 && heo ga4 1
+heo compare 1 2 && heo report 2 --format xlsx -o audit.xlsx
+heo crawl https://spa.example.com --render-js
 heo mcp serve                         # stdio, for Claude Desktop / OpenCode / any MCP client
 heo serve                             # REST API + UI + MCP over HTTP on 127.0.0.1:7878
 heo mcp add files --command npx --args -y @modelcontextprotocol/server-filesystem C:\sites

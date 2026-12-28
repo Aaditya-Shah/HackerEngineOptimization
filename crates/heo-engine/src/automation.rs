@@ -3,7 +3,7 @@ use crate::app::{bad, not_found, App};
 use anyhow::Result;
 use serde_json::{json, Value};
 
-pub const STEPS: &[&str] = &["crawl", "audit_report", "llms", "ai_access", "visibility"];
+pub const STEPS: &[&str] = &["crawl", "audit_report", "llms", "ai_access", "visibility", "rank_check", "cwv", "keyword_data"];
 
 fn next_at(hours: i64) -> String { (chrono::Utc::now() + chrono::Duration::hours(hours.max(1))).to_rfc3339_opts(chrono::SecondsFormat::Secs, true) }
 
@@ -86,6 +86,17 @@ async fn execute(app: App, id: i64, run_id: i64) {
                     let v = app.start_visibility(&json!({"site_id": site_id, "provider_ids": pids}))?;
                     Ok(format!("AI visibility run #{} started ({} answers)", v["id"], v["total"]))
                 }
+                "rank_check" => {
+                    let v = app.check_ranks(&json!({"site_id": site_id})).await?;
+                    let ranked = v["results"].as_array().map(|a| a.iter().filter(|r| r["position"].is_i64()).count()).unwrap_or(0);
+                    Ok(format!("Checked {} keywords with {}; {ranked} rank in the top 100", v["checked"], v["provider"].as_str().unwrap_or("")))
+                }
+                "cwv" => {
+                    let site = app.site(site_id)?;
+                    let v = app.core_web_vitals(&json!({"url": site["url"], "site_id": site_id, "strategy": "mobile"})).await?;
+                    Ok(format!("Core Web Vitals (mobile, {}): performance {}, LCP field {}", v["source"].as_str().unwrap_or(""), v["lab"]["performance"], v["field"]["metrics"]["LCP"]["p75"]))
+                }
+                "keyword_data" => { let v = app.keyword_data(&json!({"site_id": site_id})).await?; Ok(format!("Updated volume/CPC for {} keywords", v["updated"])) }
                 other => Err(anyhow::anyhow!("unknown step {other}")),
             }
         }.await;

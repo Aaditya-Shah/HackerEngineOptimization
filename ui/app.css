@@ -664,3 +664,9 @@ dialog.palette[open] { animation: pop 160ms var(--ease); }
 .sticky-form { position: sticky; top: 72px; }
 .mb-16 { margin-bottom: 16px; }
 @media (max-width: 1180px) { .sticky-form { position: static; } }
+
+/* stage 2 */
+.text-ok { color: var(--ok, #1f9d55); }
+.text-bad { color: var(--bad, #e5484d); }
+.alert.ok { background: rgba(31, 157, 85, .07); border-color: rgba(31, 157, 85, .25); }
+.alert.ok svg { color: var(--ok, #1f9d55); }

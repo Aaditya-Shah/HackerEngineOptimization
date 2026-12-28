@@ -16,6 +16,8 @@ pub struct CrawlSettings {
     #[serde(default = "d_true")] pub respect_robots: bool,
     #[serde(default)] pub allow_private: bool,
     #[serde(default)] pub user_agent: Option<String>,
+    /// Render each HTML page with the installed headless browser (for JavaScript sites).
+    #[serde(default)] pub render_js: bool,
 }
 fn d_max_pages() -> usize { 500 }
 fn d_depth() -> usize { 10 }
@@ -75,6 +77,8 @@ pub struct PageRecord {
     #[serde(default)] pub loop_detected: bool,
     #[serde(default)] pub error: Option<String>,
     #[serde(default)] pub security_headers: Vec<String>,
+    #[serde(default)] pub rendered: bool,
+    #[serde(default)] pub raw_word_count: Option<usize>,
 }
 
 pub fn record_from(f: &net::Fetched, depth: usize, pd: Option<&html::PageData>, error: Option<String>) -> PageRecord {
@@ -190,7 +194,8 @@ async fn run_inner(app: &App, crawl_id: i64) -> Result<()> {
     queue.push_back((start.clone(), 0));
     let mut sitemap_seeds: VecDeque<Url> = sitemap_urls.iter().filter_map(|s| Url::parse(s).ok()).filter(|u| u.host_str().map(net::registrable_host).as_deref() == Some(host.as_str())).collect();
     let max = settings.max_pages.clamp(1, 100_000);
-    let conc = settings.concurrency.clamp(1, 64);
+    let conc = if settings.render_js { settings.concurrency.clamp(1, 3) } else { settings.concurrency.clamp(1, 64) };
+    if settings.render_js && crate::render::browser_path().is_none() { anyhow::bail!("JavaScript rendering needs Microsoft Edge, Google Chrome, Brave or Chromium installed"); }
     let mut inflight = FuturesUnordered::new();
     let (mut done, mut errors) = (0usize, 0usize);
     let mut started = 0usize;
@@ -215,21 +220,30 @@ async fn run_inner(app: &App, crawl_id: i64) -> Result<()> {
             started += 1;
             let c = client.clone();
             let ap = settings.allow_private;
+            let render = settings.render_js;
             inflight.push(async move {
                 if delay > 0 { tokio::time::sleep(std::time::Duration::from_millis(delay)).await; }
                 let res = net::fetch(&c, &u, ap, 8 * 1024 * 1024).await;
-                (u, depth, res)
+                let mut dom = None;
+                if let Ok(f) = &res {
+                    let is_html = f.headers.get("content-type").and_then(|v| v.to_str().ok()).map(|s| s.contains("html")).unwrap_or(false);
+                    if render && is_html && f.status == 200 && f.chain.is_empty() { dom = crate::render::render_dom(f.final_url.as_str(), 6000).await.ok(); }
+                }
+                (u, depth, res, dom)
             });
         }
-        let Some((u, depth, res)) = inflight.next().await else { break };
+        let Some((u, depth, res, dom)) = inflight.next().await else { break };
         done += 1;
         let (rec, links) = match res {
             Ok(f) => {
                 let is_html = f.headers.get("content-type").and_then(|v| v.to_str().ok()).map(|s| s.contains("html")).unwrap_or(false);
                 if is_html && f.status == 200 && f.chain.is_empty() {
                     let body = String::from_utf8_lossy(&f.body).to_string();
-                    let pd = html::parse(&body, &f.final_url);
+                    let raw_words = dom.as_ref().map(|_| html::parse(&body, &f.final_url).word_count);
+                    let pd = html::parse(dom.as_deref().unwrap_or(&body), &f.final_url);
                     let mut rec = record_from(&f, depth, Some(&pd), None);
+                    rec.rendered = dom.is_some();
+                    rec.raw_word_count = raw_words;
                     if depth == 0 { audit::check_homepage_extra(&mut rec); }
                     (rec, pd.links)
                 } else {

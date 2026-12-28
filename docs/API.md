@@ -99,3 +99,14 @@ Kinds: `crawl_progress {crawl_id, pages_done, queued, errors, status}`, `crawl_d
 ## Settings
 - `GET /api/settings` → `{data_dir, api_port, allow_private_default, mcp_allow_writes, user_agent}`
 - `PUT /api/settings` partial body of the above (except data_dir)
+
+## Stage 2 additions (0.2.0)
+- Integrations: `GET /api/integrations` → `[{name, title, gives, help, cost, fields:[{name,label,secret,set,value|null}], configured, connected, meta}]` · `PUT /api/integrations/:name` `{field: value}` · `DELETE /api/integrations/:name` · `POST /api/integrations/:name/test` → `{ok, message, ms}`. Names: pagespeed, dataforseo, serpapi, google, bing (lighthouse, browser are detected, read-only).
+- Google: `POST /api/integrations/google/auth-url` → `{auth_url}`; the browser returns to `GET /oauth/google/callback` (state-checked). `GET /api/google/gsc-sites`, `GET /api/google/ga4-properties`, `GET /api/bing/sites`.
+- Site links: `GET|PUT /api/sites/:id/links` `{gsc_property, ga4_property, bing_site}`.
+- Analytics: `POST /api/analytics/gsc` `{site_id, dimension, days, limit}` · `POST /api/analytics/ga4` `{site_id, days}` · `POST /api/analytics/bing` `{site_id}`.
+- Core Web Vitals: `POST /api/cwv` `{url, strategy: mobile|desktop, source: auto|pagespeed|lighthouse}` · `GET /api/cwv?site_id=|url=` (history).
+- Ranks: `POST /api/ranks/check` `{site_id, keywords?, location?, language?, device?, provider?}` · `GET /api/ranks?site_id=` · `GET /api/ranks/competitors?site_id=`.
+- Keyword data: `POST /api/keywords/data` `{site_id, location?, language?}`.
+- Compare: `GET /api/crawls/compare?before=&after=`.
+- Reports: `format` also accepts `xlsx` and `pdf`. Crawls accept `render_js: true`.

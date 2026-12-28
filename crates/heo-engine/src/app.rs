@@ -185,7 +185,18 @@ impl App {
         let site = self.site(crawl["site_id"].as_i64().unwrap_or(0))?;
         let pages = crawl::load_pages(self, id)?;
         let f = audit::load_findings(self, id)?;
+        if format == "xlsx" {
+            let host = site["host"].as_str().unwrap_or("site").to_string();
+            return Ok(("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet".into(), format!("heo-{host}-crawl{id}.xlsx"), crate::xlsx::crawl_xlsx(&site, &crawl, &pages, &f)?));
+        }
         report::crawl_report(&site, &crawl, &pages, &f, format)
+    }
+    /// Like `report`, plus PDF (printed by the installed browser).
+    pub async fn report_any(&self, id: i64, format: &str) -> Result<(String, String, Vec<u8>)> {
+        if format != "pdf" { return self.report(id, format); }
+        let (_, name, html) = self.report(id, "html")?;
+        let pdf = crate::render::html_to_pdf(&html).await.map_err(|e| bad(e.to_string()))?;
+        Ok(("application/pdf".into(), name.replace(".html", ".pdf"), pdf))
     }
 
     // ---------------- single page ----------------

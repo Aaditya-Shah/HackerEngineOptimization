@@ -89,11 +89,33 @@ pub fn router(ctx: Ctx) -> Router {
             .delete(|State(c): State<Ctx>, Path(id): Path<i64>| async move { j(c.app.delete_automation(id)) }))
         .route("/automations/{id}/run", post(|State(c): State<Ctx>, Path(id): Path<i64>| async move { j(c.app.run_automation_now(id)) }))
         .route("/automations/{id}/runs", get(|State(c): State<Ctx>, Path(id): Path<i64>| async move { j(c.app.automation_runs(id)) }))
-        .route("/events", get(events));
+        .route("/events", get(events))
+        .route("/integrations", get(|State(c): State<Ctx>| async move { j(c.app.list_integrations()) }))
+        .route("/integrations/{name}", axum::routing::put(|State(c): State<Ctx>, Path(n): Path<String>, Json(b): Json<Value>| async move { j(c.app.set_integration(&n, &b)) })
+            .delete(|State(c): State<Ctx>, Path(n): Path<String>| async move { j(c.app.delete_integration(&n)) }))
+        .route("/integrations/{name}/test", post(|State(c): State<Ctx>, Path(n): Path<String>| async move { j(c.app.test_integration(&n).await) }))
+        .route("/integrations/google/auth-url", post(google_auth_url))
+        .route("/google/gsc-sites", get(|State(c): State<Ctx>| async move { j(heo_engine::google::gsc_sites(&c.app).await) }))
+        .route("/google/ga4-properties", get(|State(c): State<Ctx>| async move { j(c.app.ga4_properties().await) }))
+        .route("/bing/sites", get(|State(c): State<Ctx>| async move { j(heo_engine::google::bing_sites(&c.app).await) }))
+        .route("/sites/{id}/links", get(|State(c): State<Ctx>, Path(id): Path<i64>| async move { j(c.app.site_links(id)) })
+            .put(|State(c): State<Ctx>, Path(id): Path<i64>, Json(b): Json<Value>| async move { j(c.app.set_site_links(id, &b)) }))
+        .route("/analytics/gsc", post(|State(c): State<Ctx>, Json(b): Json<Value>| async move { j(c.app.gsc_performance(&b).await) }))
+        .route("/analytics/ga4", post(|State(c): State<Ctx>, Json(b): Json<Value>| async move { j(c.app.ga4_traffic(&b).await) }))
+        .route("/analytics/bing", post(|State(c): State<Ctx>, Json(b): Json<Value>| async move { j(c.app.bing_queries(&b).await) }))
+        .route("/cwv", get(|State(c): State<Ctx>, Query(q): Query<HashMap<String, String>>| async move { j(c.app.cwv_history(q.get("site_id").and_then(|s| s.parse().ok()), q.get("url").map(|s| s.as_str()))) })
+            .post(|State(c): State<Ctx>, Json(b): Json<Value>| async move { j(c.app.core_web_vitals(&b).await) }))
+        .route("/ranks/check", post(|State(c): State<Ctx>, Json(b): Json<Value>| async move { j(c.app.check_ranks(&b).await) }))
+        .route("/ranks", get(|State(c): State<Ctx>, Query(q): Query<HashMap<String, String>>| async move { j(c.app.rank_overview(q.get("site_id").and_then(|s| s.parse().ok()).unwrap_or(0))) }))
+        .route("/ranks/competitors", get(|State(c): State<Ctx>, Query(q): Query<HashMap<String, String>>| async move { j(c.app.serp_competitors(q.get("site_id").and_then(|s| s.parse().ok()).unwrap_or(0))) }))
+        .route("/keywords/data", post(|State(c): State<Ctx>, Json(b): Json<Value>| async move { j(c.app.keyword_data(&b).await) }))
+        .route("/crawls/compare", get(|State(c): State<Ctx>, Query(q): Query<HashMap<String, String>>| async move {
+            j(c.app.compare_crawls(q.get("before").and_then(|s| s.parse().ok()).unwrap_or(0), q.get("after").and_then(|s| s.parse().ok()).unwrap_or(0))) }));
 
     Router::new()
         .nest("/api", api)
         .route("/mcp", post(mcp_post).get(|| async { (StatusCode::METHOD_NOT_ALLOWED, "HEO does not open server-initiated SSE streams; POST JSON-RPC messages to /mcp") }).delete(mcp_delete))
+        .route("/oauth/google/callback", get(google_callback))
         .route("/", get(index))
         .route("/app.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], CSS) }))
         .route("/app.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], JS) }))
@@ -139,7 +161,7 @@ async fn index(State(c): State<Ctx>) -> impl IntoResponse {
 #[derive(Deserialize)]
 struct Fmt { format: Option<String> }
 async fn report(State(c): State<Ctx>, Path(id): Path<i64>, Query(q): Query<Fmt>) -> R {
-    let (ct, name, body) = c.app.report(id, q.format.as_deref().unwrap_or("html")).map_err(fail)?;
+    let (ct, name, body) = c.app.report_any(id, q.format.as_deref().unwrap_or("html")).await.map_err(fail)?;
     Ok(([(header::CONTENT_TYPE, ct), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\""))], body).into_response())
 }
 
@@ -214,6 +236,24 @@ async fn mcp_post(State(c): State<Ctx>, headers: HeaderMap, body: String) -> Res
     }
     resp
 }
+
+async fn google_auth_url(State(c): State<Ctx>, headers: HeaderMap) -> R {
+    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("127.0.0.1");
+    let port = host.rsplit_once(':').map(|x| x.1).unwrap_or("80");
+    // Google allows any port on the loopback address for Desktop-app OAuth clients
+    j(c.app.google_auth_url(&format!("http://127.0.0.1:{port}/oauth/google/callback")))
+}
+
+async fn google_callback(State(c): State<Ctx>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let page = |title: &str, msg: &str| ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], format!("<!doctype html><meta charset=utf-8><title>HEO</title><body style=\"font:16px -apple-system,Segoe UI,system-ui;display:grid;place-items:center;height:90vh;margin:0\"><div style=\"text-align:center;max-width:460px\"><h2>{title}</h2><p>{msg}</p></div></body>")).into_response();
+    if let Some(e) = q.get("error") { return page("Google sign-in was cancelled", &format!("Google said: {}. You can close this tab and try Connect Google again.", html_escape(e))); }
+    match c.app.google_finish(q.get("code").map(|s| s.as_str()).unwrap_or(""), q.get("state").map(|s| s.as_str()).unwrap_or("")).await {
+        Ok(_) => { c.app.emit(json!({"kind":"integration","name":"google","status":"connected"})); page("Google is connected", "HEO can now read Search Console and GA4. You can close this tab and go back to HEO.") }
+        Err(e) => page("Google sign-in failed", &html_escape(&e.to_string())),
+    }
+}
+
+fn html_escape(s: &str) -> String { s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;") }
 
 async fn mcp_delete(State(c): State<Ctx>, headers: HeaderMap) -> StatusCode {
     if let Some(s) = headers.get("mcp-session-id").and_then(|v| v.to_str().ok()) { c.sessions.lock().remove(s); }
