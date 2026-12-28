@@ -40,13 +40,21 @@ Legend: ✅ works and tested · 🧪 works, tested only against local test serve
 | New screens: Integrations, Performance, Rank Tracker, Search & Traffic, Compare | 🧪 | API calls verified; screens not yet seen in a real window |
 | 10 new MCP tools, new CLI commands, automation steps (rank_check, cwv, keyword_data) | ✅ | |
 
-## Stage 3 (next)
-- ⏳ Rank alerts and crawl pause/resume, scheduled report delivery
-- ⏳ AI content studio: briefs, outlines, rewrites, metadata suggestions with preview/approval (uses your providers)
+## Stage 3 (0.3.0, delivered)
+| Feature | Status | Notes |
+|---|---|---|
+| Content analysis (keyword placement, readability, related keyword/question coverage, entities, internal links, near-duplicates) | ✅ | Tested on the planted-issue site and a Markdown file |
+| AI writing: brief, outline, draft, rewrite, metadata, FAQ; documents with versions | ✅ / 🔌 | Pipeline tested with a test-only fake AI endpoint; real output depends on your provider |
+| Backlinks from DataForSEO: summary, list, new/lost, anchors, domains, reclamation, spam score, competitor gap | 🔌 | Needs your DataForSEO account; without it HEO says so and shows nothing invented |
+| Free link monitor (live / missing / rel / anchor) | ✅ | Tested |
+| WordPress publishing: propose → diff → publish → rollback, stale-change guard, new drafts from Markdown | ✅ / 🔌 | Whole flow tested against a test-only fake WordPress REST API; not yet against a real WordPress site |
+| Shopify publishing (products incl. SEO title/description, pages) | 🔌 | Built on the Admin REST API; not tested against a real store |
+| MCP: 15 new tools; publishing over MCP off by default (setting + confirm=true) | ✅ | Refusal tested |
+| Screens: Content Studio, Backlinks, Publishing; CLI `heo content`, `heo backlinks`, `heo cms` | 🧪 / ✅ | API calls verified; screens not yet seen in a real window |
 
-## Stage 4
-- ⏳ Backlink provider adapters (clearly labelled third-party data), brand-mention monitoring
-- ⏳ CMS connectors (WordPress, Shopify, Webflow, Ghost) with preview → approve → publish → rollback
+## Stage 4 (next)
+- ⏳ Rank alerts, crawl pause/resume, scheduled report delivery
+- ⏳ More CMS connectors (Webflow, Ghost), brand-mention monitoring
 - ⏳ Local SEO (NAP consistency, LocalBusiness generator per location, review APIs)
 - ⏳ Visual workflow builder, webhooks, approval gates, notifications
 - ⏳ Plugin SDK with permission manifests (WASM sandbox)
@@ -55,5 +63,4 @@ Legend: ✅ works and tested · 🧪 works, tested only against local test serve
 
 ## Known limits
 - No search volume, traffic, backlink or ranking data without a provider — by design, nothing is invented.
-- JavaScript-rendered sites are detected (`js_only_content`) but not rendered yet.
 - The health score is HEO's own; it is not a Google metric.

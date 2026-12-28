@@ -92,8 +92,59 @@ enum Cmd {
     #[command(subcommand)] Rank(RankCmd),
     /// Compare two crawls of the same site
     Compare { before: i64, after: i64 },
+    /// Content studio: analyse and write with AI
+    #[command(subcommand)] Content(ContentCmd),
+    /// Backlinks (DataForSEO) and the free link monitor
+    #[command(subcommand)] Backlinks(BlCmd),
+    /// WordPress / Shopify publishing: propose, review, publish, roll back
+    #[command(subcommand)] Cms(CmsCmd),
     /// Shell completions (bash, zsh, fish, powershell, elvish)
     Completions { shell: clap_complete::Shell },
+}
+
+#[derive(Subcommand)]
+enum ContentCmd {
+    /// Analyse a URL or a Markdown/text file (use --file) for a keyword
+    Analyze { target: String, #[arg(long)] keyword: Option<String>, #[arg(long)] site: Option<i64>, #[arg(long)] file: bool },
+    /// Write with AI: brief, outline, draft, rewrite, metadata, faq (saved as a draft document)
+    Write { kind: String, #[arg(long)] provider: i64, #[arg(long)] site: Option<i64>, #[arg(long)] keyword: Option<String>,
+            /// File with the brief/outline or text to rewrite
+            #[arg(long)] source: Option<std::path::PathBuf>, #[arg(long)] instruction: Option<String>, #[arg(long)] url: Option<String>, #[arg(short, long)] output: Option<std::path::PathBuf> },
+    List { #[arg(long)] site: Option<i64> },
+    Show { id: i64 },
+    /// Convert a Markdown file to HTML
+    Html { file: std::path::PathBuf },
+}
+#[derive(Subcommand)]
+enum BlCmd {
+    /// Fetch backlinks from DataForSEO (paid) and record new/lost
+    Refresh { #[arg(long)] site: i64 },
+    Show { #[arg(long)] site: i64, #[arg(long, default_value_t = 30)] limit: usize },
+    Gap { #[arg(long)] site: i64, #[arg(long = "competitor")] competitors: Vec<String> },
+    /// Add pages that link to you (URLs or a CSV with --csv)
+    MonitorAdd { #[arg(long)] site: i64, urls: Vec<String>, #[arg(long)] csv: Option<std::path::PathBuf> },
+    /// Check monitored links now
+    MonitorCheck { #[arg(long)] site: i64 },
+}
+#[derive(Subcommand)]
+enum CmsCmd {
+    /// heo cms connect --site 1 --kind wordpress --url https://blog.example --user me --secret-env WP_APP_PASSWORD
+    Connect { #[arg(long)] site: i64, #[arg(long, value_parser = ["wordpress", "shopify"])] kind: String, #[arg(long)] url: String, #[arg(long)] user: Option<String>,
+              /// Environment variable holding the application password / access token
+              #[arg(long)] secret_env: String },
+    Test { #[arg(long)] site: i64 },
+    Items { #[arg(long)] site: i64, #[arg(long = "type", default_value = "post")] ty: String, #[arg(long)] search: Option<String> },
+    /// Propose a field change (nothing is published). Value from --value or --file.
+    Propose { #[arg(long)] site: i64, #[arg(long = "type", default_value = "post")] ty: String, #[arg(long)] item: Option<String>, #[arg(long)] field: String,
+              #[arg(long)] value: Option<String>, #[arg(long)] file: Option<std::path::PathBuf>, #[arg(long)] title: Option<String>, #[arg(long)] note: Option<String> },
+    Changes { #[arg(long)] site: i64, #[arg(long)] status: Option<String> },
+    /// Show the before/after diff of a change
+    Diff { id: i64 },
+    /// Publish a change to the live site (needs --yes)
+    Publish { id: i64, #[arg(long)] yes: bool, #[arg(long)] force: bool },
+    Reject { id: i64 },
+    /// Put the previous value back (needs --yes)
+    Rollback { id: i64, #[arg(long)] yes: bool },
 }
 
 #[derive(Subcommand)]
@@ -505,6 +556,63 @@ async fn run(cli: &Cli) -> Result<i32> {
             for f in v["new"].as_array().cloned().unwrap_or_default().into_iter().take(30) { println!("  + [{}] {} — {}", f["severity"].as_str().unwrap_or(""), f["title"].as_str().unwrap_or(""), f["url"].as_str().unwrap_or("")); }
             for f in v["fixed"].as_array().cloned().unwrap_or_default().into_iter().take(30) { println!("  ✓ [{}] {} — {}", f["severity"].as_str().unwrap_or(""), f["title"].as_str().unwrap_or(""), f["url"].as_str().unwrap_or("")); }
         }),
+        Cmd::Content(c) => match c {
+            ContentCmd::Analyze { target, keyword, site, file } => {
+                let b = if *file { json!({"text": std::fs::read_to_string(target)?, "keyword": keyword, "site_id": site}) } else { json!({"url": target, "keyword": keyword, "site_id": site}) };
+                out(cli, &app.content_analyze(&b).await?, |v| {
+                    println!("Content score {} / 100 ({}) · {} words · Flesch {}", v["score"], v["score_note"].as_str().unwrap_or(""), v["word_count"], v["readability"]["flesch"]);
+                    if !v["keyword"].is_null() { let k = &v["keyword"]; println!("Keyword \"{}\": {} times ({}%), title {} · H1 {} · first 100 words {}", k["keyword"].as_str().unwrap_or(""), k["occurrences"], k["density_pct"], k["in_title"], k["in_h1"], k["in_first_100_words"]); }
+                    for f in v["findings"].as_array().cloned().unwrap_or_default() { println!("  {} {}", sev_icon(f["severity"].as_str().unwrap_or("")), f["text"].as_str().unwrap_or("")); }
+                    let miss: Vec<String> = v["related_keywords"].as_array().cloned().unwrap_or_default().iter().filter(|r| r["covered"] == false).filter_map(|r| r["keyword"].as_str().map(String::from)).collect();
+                    if !miss.is_empty() { println!("Related keywords not covered: {}", miss.join(", ")); }
+                    for l in v["internal_link_suggestions"].as_array().cloned().unwrap_or_default() { println!("  link → {} (anchor: {})", l["url"].as_str().unwrap_or(""), l["suggested_anchor"].as_str().unwrap_or("")); }
+                })
+            }
+            ContentCmd::Write { kind, provider, site, keyword, source, instruction, url, output } => {
+                let src = match source { Some(p) => Some(std::fs::read_to_string(p)?), None => None };
+                let v = app.content_generate(&json!({"kind": kind, "provider_id": provider, "site_id": site, "keyword": keyword, "source_text": src, "instruction": instruction, "url": url})).await?;
+                if let Some(o) = output { std::fs::write(o, v["body"].as_str().unwrap_or(""))?; }
+                out(cli, &v, |v| { println!("{}\n\n— saved as document #{} · {} · {}", v["body"].as_str().unwrap_or(""), v["id"], v["meta"]["provider"].as_str().unwrap_or(""), v["review_note"].as_str().unwrap_or("")); })
+            }
+            ContentCmd::List { site } => { let v = json!(app.list_docs(*site)?); out(cli, &v, |v| for d in v.as_array().unwrap() { println!("#{:<4} {:<9} {:<50} {} chars · {}", d["id"], d["kind"].as_str().unwrap_or(""), d["title"].as_str().unwrap_or(""), d["chars"], d["updated_at"].as_str().unwrap_or("")); }); }
+            ContentCmd::Show { id } => out(cli, &app.get_doc(*id)?, |v| println!("{}", v["body"].as_str().unwrap_or(""))),
+            ContentCmd::Html { file } => { let h = heo_engine::content::markdown_to_html(&std::fs::read_to_string(file)?); out(cli, &json!({"html": h}), |v| print!("{}", v["html"].as_str().unwrap_or(""))); }
+        },
+        Cmd::Backlinks(b) => match b {
+            BlCmd::Refresh { site } => out(cli, &app.backlinks_refresh(&json!({"site_id": site})).await?, |v| {
+                let s = &v["summary"]; println!("{} · backlinks {} · referring domains {} · broken {} · source: {}", v["target"].as_str().unwrap_or(""), s["backlinks"], s["referring_domains"], s["broken_backlinks"], v["source"].as_str().unwrap_or(""));
+                if !v["new_since_last"].is_null() { println!("New since last refresh: {} · lost: {}", v["new_since_last"], v["lost_since_last"]); }
+            }),
+            BlCmd::Show { site, limit } => out(cli, &app.backlinks_overview(*site)?, |v| {
+                if v["has_data"] != true { println!("No backlink data yet. Run `heo backlinks refresh --site {site}` (needs DataForSEO)."); return; }
+                println!("Fetched {} · {}", v["fetched_at"].as_str().unwrap_or(""), v["source"].as_str().unwrap_or(""));
+                for l in v["backlinks"].as_array().cloned().unwrap_or_default().into_iter().take(*limit) { println!("  {} → {} [{}] {}", l["url_from"].as_str().unwrap_or(""), l["url_to"].as_str().unwrap_or(""), l["anchor"].as_str().unwrap_or(""), if l["dofollow"] == true { "" } else { "nofollow" }); }
+                let r = v["reclaim"].as_array().map(|a| a.len()).unwrap_or(0); if r > 0 { println!("{r} backlinks point at broken pages (reclaim with redirects)."); }
+            }),
+            BlCmd::Gap { site, competitors } => out(cli, &app.backlink_gap(&json!({"site_id": site, "competitors": competitors})).await?, |v| for o in v["opportunities"].as_array().cloned().unwrap_or_default() { println!("  {:<40} rank {:<5} links to {}", o["domain"].as_str().unwrap_or(""), o["rank"], o["links_to"]); }),
+            BlCmd::MonitorAdd { site, urls, csv } => { let c = match csv { Some(p) => Some(std::fs::read_to_string(p)?), None => None }; out(cli, &app.link_monitor_add(&json!({"site_id": site, "urls": if c.is_some() { Value::Null } else { json!(urls) }, "csv": c}))?, |v| println!("Added {} pages to the link monitor", v["added"])); }
+            BlCmd::MonitorCheck { site } => out(cli, &app.link_monitor_check(*site).await?, |v| {
+                println!("live {} · missing {} · errors {}", v["live"], v["missing"], v["errors"]);
+                for i in v["items"].as_array().cloned().unwrap_or_default() { println!("  {:<8} {} {}", i["status"].as_str().unwrap_or(""), i["source_url"].as_str().unwrap_or(""), i["rel"].as_str().unwrap_or("")); }
+            }),
+        },
+        Cmd::Cms(c) => match c {
+            CmsCmd::Connect { site, kind, url, user, secret_env } => {
+                let secret = std::env::var(secret_env).map_err(|_| anyhow::anyhow!("environment variable {secret_env} is not set"))?;
+                out(cli, &app.cms_connect(&json!({"site_id": site, "kind": kind, "base_url": url, "username": user, "app_password": secret, "access_token": secret}))?, |v| println!("Connected {} at {}", v["kind"].as_str().unwrap_or(""), v["base_url"].as_str().unwrap_or("")))
+            }
+            CmsCmd::Test { site } => out(cli, &app.cms_test(*site).await?, |v| println!("{}", v["message"].as_str().unwrap_or(""))),
+            CmsCmd::Items { site, ty, search } => out(cli, &app.cms_items(*site, ty, search.as_deref()).await?, |v| for i in v["items"].as_array().cloned().unwrap_or_default() { println!("  {:<12} {:<9} {:<50} {}", i["id"].as_str().unwrap_or(""), i["status"].as_str().unwrap_or(""), i["title"].as_str().unwrap_or(""), i["url"].as_str().unwrap_or("")); }),
+            CmsCmd::Propose { site, ty, item, field, value, file, title, note } => {
+                let val = match (value, file) { (Some(v), _) => v.clone(), (None, Some(f)) => std::fs::read_to_string(f)?, _ => anyhow::bail!("give --value or --file") };
+                out(cli, &app.cms_propose(&json!({"site_id": site, "item_type": ty, "item_id": item, "field": field, "value": val, "title": title, "note": note, "proposed_by": "cli"})).await?, |v| println!("Change #{} proposed (not published). Review: heo cms diff {}  ·  publish: heo cms publish {} --yes", v["id"], v["id"], v["id"]))
+            }
+            CmsCmd::Changes { site, status } => { let v = json!(app.cms_changes(*site, status.as_deref())?); out(cli, &v, |v| for c in v.as_array().unwrap() { println!("#{:<4} {:<11} {:<8} {:<16} {} {}", c["id"], c["status"].as_str().unwrap_or(""), c["item_type"].as_str().unwrap_or(""), c["field"].as_str().unwrap_or(""), c["item_title"].as_str().unwrap_or(""), c["error"].as_str().map(|e| format!("({e})")).unwrap_or_default()); }); }
+            CmsCmd::Diff { id } => out(cli, &app.cms_change(*id)?, |v| { println!("#{} {} · {} · {}", v["id"], v["item_title"].as_str().unwrap_or(""), v["field"].as_str().unwrap_or(""), v["status"].as_str().unwrap_or("")); for l in v["diff"].as_array().cloned().unwrap_or_default() { println!("{} {}", l["tag"].as_str().unwrap_or(" "), l["text"].as_str().unwrap_or("")); } }),
+            CmsCmd::Publish { id, yes, force } => { if !*yes { anyhow::bail!("publishing changes your live website; review `heo cms diff {id}` and run again with --yes"); } out(cli, &app.cms_publish(*id, *force).await?, |v| println!("Published change #{} at {}", v["id"], v["published_at"].as_str().unwrap_or(""))) }
+            CmsCmd::Reject { id } => out(cli, &app.cms_reject(*id)?, |_| println!("Rejected change #{id}")),
+            CmsCmd::Rollback { id, yes } => { if !*yes { anyhow::bail!("rollback writes the old value to your live website; run again with --yes"); } out(cli, &app.cms_rollback(*id).await?, |_| println!("Rolled back change #{id}")) }
+        },
         Cmd::Automation(a) => match a {
             AutoCmd::Add { site, name, steps, every_hours, providers } => out(cli, &app.create_automation(&json!({"site_id": site, "name": name, "steps": steps, "every_hours": every_hours, "provider_ids": providers}))?, |v| println!("Automation #{} created; next run {} (runs while `heo serve` or `heo app` is open)", v["id"], v["next_run_at"].as_str().unwrap_or(""))),
             AutoCmd::List => { let v = json!(app.list_automations()?); out(cli, &v, |v| for x in v.as_array().unwrap() { println!("#{:<3} {:<24} site #{} every {}h steps {} enabled {} last {}", x["id"], x["name"].as_str().unwrap_or(""), x["site_id"], x["every_hours"], x["steps"], x["enabled"], x["last_status"]); }); }

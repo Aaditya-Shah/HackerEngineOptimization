@@ -3,7 +3,7 @@ use crate::app::{bad, not_found, App};
 use anyhow::Result;
 use serde_json::{json, Value};
 
-pub const STEPS: &[&str] = &["crawl", "audit_report", "llms", "ai_access", "visibility", "rank_check", "cwv", "keyword_data"];
+pub const STEPS: &[&str] = &["crawl", "audit_report", "llms", "ai_access", "visibility", "rank_check", "cwv", "keyword_data", "backlinks", "link_monitor"];
 
 fn next_at(hours: i64) -> String { (chrono::Utc::now() + chrono::Duration::hours(hours.max(1))).to_rfc3339_opts(chrono::SecondsFormat::Secs, true) }
 
@@ -97,6 +97,8 @@ async fn execute(app: App, id: i64, run_id: i64) {
                     Ok(format!("Core Web Vitals (mobile, {}): performance {}, LCP field {}", v["source"].as_str().unwrap_or(""), v["lab"]["performance"], v["field"]["metrics"]["LCP"]["p75"]))
                 }
                 "keyword_data" => { let v = app.keyword_data(&json!({"site_id": site_id})).await?; Ok(format!("Updated volume/CPC for {} keywords", v["updated"])) }
+                "backlinks" => { let v = app.backlinks_refresh(&json!({"site_id": site_id})).await?; Ok(format!("Saved {} backlinks; new {}, lost {}", v["items_saved"], v["new_since_last"], v["lost_since_last"])) }
+                "link_monitor" => { let v = app.link_monitor_check(site_id).await?; Ok(format!("Monitored links: {} live, {} missing, {} errors", v["live"], v["missing"], v["errors"])) }
                 other => Err(anyhow::anyhow!("unknown step {other}")),
             }
         }.await;

@@ -110,3 +110,30 @@ Kinds: `crawl_progress {crawl_id, pages_done, queued, errors, status}`, `crawl_d
 - Keyword data: `POST /api/keywords/data` `{site_id, location?, language?}`.
 - Compare: `GET /api/crawls/compare?before=&after=`.
 - Reports: `format` also accepts `xlsx` and `pdf`. Crawls accept `render_js: true`.
+
+## Stage 3 additions (0.3.0)
+| Method | Path | Body / query | Notes |
+|---|---|---|---|
+| POST | /api/content/analyze | `{url \| html \| text, keyword?, site_id?}` | Offline analysis |
+| POST | /api/content/generate | `{kind: brief\|outline\|draft\|rewrite\|metadata\|faq, provider_id, site_id?, keyword?, source_text?, instruction?, url?}` | Saves a document |
+| GET/POST | /api/content/docs | `?site_id=` / `{id?, body, title?, keyword?, status?, note?}` | List / create or save a version |
+| GET/DELETE | /api/content/docs/{id} | | With versions |
+| GET | /api/content/versions/{id} | | One version's text |
+| POST | /api/content/html | `{markdown}` | Markdown → HTML |
+| GET | /api/backlinks?site_id= | | Stored data, no API call |
+| POST | /api/backlinks/refresh | `{site_id, limit?}` | DataForSEO (paid) |
+| POST | /api/backlinks/gap | `{site_id, competitors?[]}` | DataForSEO (paid) |
+| GET/POST | /api/link-monitor | `?site_id=` / `{site_id, urls[] \| csv}` | |
+| DELETE | /api/link-monitor/{id} | | |
+| POST | /api/link-monitor/check | `{site_id}` | Free |
+| GET/DELETE | /api/cms/{site} | | Status / disconnect |
+| POST | /api/cms/connect | `{site_id, kind: wordpress\|shopify, base_url, username?, app_password?, access_token?}` | Sealed in the vault |
+| POST | /api/cms/{site}/test | | |
+| GET | /api/cms/{site}/items | `?type=post\|page\|product&search=` | |
+| GET | /api/cms/{site}/item | `?type=&id=` | Current field values |
+| GET | /api/cms/{site}/changes | `?status=` | |
+| POST | /api/cms/changes | `{site_id, item_type, item_id, field, value, note?}` or `{site_id, field: "new_draft", title, value}` | Proposes; never publishes |
+| GET | /api/cms/changes/{id} | | Includes `diff` |
+| POST | /api/cms/changes/{id}/reject | | |
+| POST | /api/cms/changes/{id}/publish | `{confirm: true, force?}` | Refuses a stale change unless `force` |
+| POST | /api/cms/changes/{id}/rollback | `{confirm: true}` | |

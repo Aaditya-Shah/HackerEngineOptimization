@@ -71,6 +71,35 @@ pub static TOOLS: &[Tool] = &[
         schema: || obj(json!({"site_id":{"type":"integer"},"days":{"type":"integer","default":28}}), &["site_id"]) },
     Tool { name: "analytics_bing_queries", title: "Bing queries", description: "Bing Webmaster Tools queries with clicks, impressions and average position.", read_only: true, destructive: false, schema: site_only },
     Tool { name: "integrations_status", title: "Integrations", description: "Which data providers are connected (no secrets are returned).", read_only: true, destructive: false, schema: none },
+    Tool { name: "content_analyze", title: "Analyse content", description: "Analyse a URL, HTML or Markdown text for a target keyword: placement, density, readability, headings, related keyword and question coverage from the site's keyword list, entities, internal link suggestions from the latest crawl, near-duplicates. Offline; no AI.", read_only: true, destructive: false,
+        schema: || obj(json!({"url":{"type":"string"},"html":{"type":"string"},"text":{"type":"string","description":"Markdown or plain text"},"keyword":{"type":"string"},"site_id":{"type":"integer"}}), &[]) },
+    Tool { name: "content_generate", title: "Write with AI", description: "Use one of the user's AI providers to write a brief, outline, draft, rewrite, metadata (3 titles + 3 descriptions) or FAQ. Saved as a draft document in HEO; never published. Uses the user's AI quota.", read_only: false, destructive: false,
+        schema: || obj(json!({"kind":{"type":"string","enum":["brief","outline","draft","rewrite","metadata","faq"]},"provider_id":{"type":"integer"},"site_id":{"type":"integer"},"keyword":{"type":"string"},"source_text":{"type":"string","description":"Brief/outline for draft, or the text to rewrite/summarise"},"instruction":{"type":"string"},"url":{"type":"string","description":"For metadata: page to write titles for"},"title":{"type":"string"}}), &["kind","provider_id"]) },
+    Tool { name: "content_list_documents", title: "Content documents", description: "Drafts, briefs and other documents saved in the content studio.", read_only: true, destructive: false,
+        schema: || obj(json!({"site_id":{"type":"integer"}}), &[]) },
+    Tool { name: "content_get_document", title: "Read document", description: "Full text and version history of one content document.", read_only: true, destructive: false,
+        schema: || obj(json!({"doc_id":{"type":"integer"}}), &["doc_id"]) },
+    Tool { name: "content_find_internal_links", title: "Internal link ideas", description: "Pages from the site's latest crawl that a URL or text should link to, with suggested anchors.", read_only: true, destructive: false,
+        schema: || obj(json!({"site_id":{"type":"integer"},"url":{"type":"string"},"text":{"type":"string"},"keyword":{"type":"string"}}), &["site_id"]) },
+    Tool { name: "seo_backlink_refresh", title: "Refresh backlinks", description: "Fetch backlink summary and the top backlinks from DataForSEO (paid; third-party index) and record new/lost links since the last refresh.", read_only: false, destructive: false,
+        schema: || obj(json!({"site_id":{"type":"integer"},"limit":{"type":"integer","default":1000}}), &["site_id"]) },
+    Tool { name: "seo_backlinks", title: "Backlink overview", description: "Stored backlink data: summary, backlinks, new and lost, anchors, top referring domains, links to broken pages (reclamation) and high spam-score links.", read_only: true, destructive: false,
+        schema: || obj(json!({"site_id":{"type":"integer"},"limit":{"type":"integer","default":100}}), &["site_id"]) },
+    Tool { name: "seo_backlink_gap", title: "Backlink gap", description: "Domains linking to competitors but not to the site (DataForSEO, paid).", read_only: true, destructive: false,
+        schema: || obj(json!({"site_id":{"type":"integer"},"competitors":{"type":"array","items":{"type":"string"}},"limit":{"type":"integer","default":100}}), &["site_id"]) },
+    Tool { name: "seo_link_monitor", title: "Link monitor", description: "Check that known linking pages still link to the site (free; fetches each page and records rel and anchor).", read_only: false, destructive: false, schema: site_only },
+    Tool { name: "cms_list_items", title: "CMS items", description: "List posts/pages (WordPress) or products/pages (Shopify) of the site's connected CMS.", read_only: true, destructive: false,
+        schema: || obj(json!({"site_id":{"type":"integer"},"item_type":{"type":"string","enum":["post","page","product"],"default":"post"},"search":{"type":"string"}}), &["site_id"]) },
+    Tool { name: "cms_get_item", title: "CMS item", description: "Current editable fields of one CMS item.", read_only: true, destructive: false,
+        schema: || obj(json!({"site_id":{"type":"integer"},"item_type":{"type":"string","enum":["post","page","product"]},"item_id":{"type":"string"}}), &["site_id","item_type","item_id"]) },
+    Tool { name: "cms_propose_change", title: "Propose CMS change", description: "Propose a change to one field of a CMS item (or a new WordPress draft with field=new_draft). Stores before/after and a diff for the user to review. Does NOT publish.", read_only: false, destructive: false,
+        schema: || obj(json!({"site_id":{"type":"integer"},"item_type":{"type":"string","enum":["post","page","product"]},"item_id":{"type":"string"},"field":{"type":"string","description":"title, content, excerpt, slug (WordPress); title, body_html, seo_title, seo_description (Shopify); or new_draft"},"value":{"type":"string"},"title":{"type":"string","description":"For new_draft"},"note":{"type":"string","description":"Why this change helps"}}), &["site_id","field","value"]) },
+    Tool { name: "cms_list_changes", title: "CMS changes", description: "Proposed, published, rejected and rolled-back changes for a site.", read_only: true, destructive: false,
+        schema: || obj(json!({"site_id":{"type":"integer"},"status":{"type":"string","enum":["proposed","published","failed","rejected","rolled_back"]}}), &["site_id"]) },
+    Tool { name: "cms_publish_change", title: "Publish CMS change", description: "Publish one proposed change to the LIVE website. Only after the user has reviewed the diff and approved this exact change: requires confirm=true, and HEO's 'MCP may publish' setting (off by default).", read_only: false, destructive: true,
+        schema: || obj(json!({"change_id":{"type":"integer"},"confirm":{"type":"boolean"}}), &["change_id","confirm"]) },
+    Tool { name: "cms_rollback_change", title: "Roll back CMS change", description: "Write the previous value back to the live website for a published change. Requires confirm=true and the 'MCP may publish' setting.", read_only: false, destructive: true,
+        schema: || obj(json!({"change_id":{"type":"integer"},"confirm":{"type":"boolean"}}), &["change_id","confirm"]) },
     Tool { name: "mcp_list_external_tools", title: "External MCP tools", description: "Tools of external MCP servers that the user chose to expose through HEO.", read_only: true, destructive: false, schema: none },
 ];
 
@@ -191,6 +220,24 @@ pub async fn call(app: &App, name: &str, a: &Value, progress: Option<&(dyn Fn(f6
         "analytics_traffic" => app.ga4_traffic(a).await?,
         "analytics_bing_queries" => { let mut v = app.bing_queries(a).await?; if let Some(r) = v["rows"].as_array_mut() { r.truncate(200); } v }
         "integrations_status" => json!(app.list_integrations()?.into_iter().map(|i| json!({"name": i["name"], "title": i["title"], "connected": i["connected"], "gives": i["gives"]})).collect::<Vec<_>>()),
+        "content_analyze" => app.content_analyze(a).await?,
+        "content_generate" => app.content_generate(a).await?,
+        "content_list_documents" => json!(app.list_docs(a["site_id"].as_i64())?),
+        "content_get_document" => app.get_doc(i(a, "doc_id")?)?,
+        "content_find_internal_links" => { let v = app.content_analyze(a).await?; json!({"suggestions": v["internal_link_suggestions"]}) }
+        "seo_backlink_refresh" => app.backlinks_refresh(a).await?,
+        "seo_backlinks" => { let mut v = app.backlinks_overview(i(a, "site_id")?)?; let n = a["limit"].as_u64().unwrap_or(100) as usize; for k in ["backlinks","new","lost","reclaim","high_spam_score"] { if let Some(r) = v[k].as_array_mut() { r.truncate(n); } } v }
+        "seo_backlink_gap" => app.backlink_gap(a).await?,
+        "seo_link_monitor" => app.link_monitor_check(i(a, "site_id")?).await?,
+        "cms_list_items" => app.cms_items(i(a, "site_id")?, a["item_type"].as_str().unwrap_or("post"), a["search"].as_str()).await?,
+        "cms_get_item" => app.cms_item(i(a, "site_id")?, st(a, "item_type")?, st(a, "item_id")?).await?,
+        "cms_propose_change" => { let mut b = a.clone(); b["proposed_by"] = json!("mcp"); app.cms_propose(&b).await? }
+        "cms_list_changes" => json!(app.cms_changes(i(a, "site_id")?, a["status"].as_str())?),
+        "cms_publish_change" | "cms_rollback_change" => {
+            if !app.config.read().mcp_allow_publish { bail!("refused: HEO settings do not let MCP clients publish to websites. The user can publish this change in HEO (Publishing) or turn on 'MCP may publish'."); }
+            if a["confirm"] != true { bail!("refused: set confirm=true only after the user approved this exact change"); }
+            if name == "cms_publish_change" { app.cms_publish(i(a, "change_id")?, false).await? } else { app.cms_rollback(i(a, "change_id")?).await? }
+        }
         _ => bail!("unknown tool {name}"),
     })
 }

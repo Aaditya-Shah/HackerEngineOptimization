@@ -76,7 +76,7 @@ impl App {
 
     pub fn settings(&self) -> Value {
         let c = self.config.read();
-        json!({"data_dir": self.data_dir.display().to_string(), "api_port": c.api_port, "allow_private_default": c.allow_private_default, "mcp_allow_writes": c.mcp_allow_writes, "user_agent": c.user_agent})
+        json!({"data_dir": self.data_dir.display().to_string(), "api_port": c.api_port, "allow_private_default": c.allow_private_default, "mcp_allow_writes": c.mcp_allow_writes, "mcp_allow_publish": c.mcp_allow_publish, "user_agent": c.user_agent})
     }
     pub fn update_settings(&self, b: &Value) -> Result<Value> {
         {
@@ -84,6 +84,7 @@ impl App {
             if let Some(v) = b.get("api_port").and_then(|v| v.as_u64()) { c.api_port = v as u16; }
             if let Some(v) = b.get("allow_private_default").and_then(|v| v.as_bool()) { c.allow_private_default = v; }
             if let Some(v) = b.get("mcp_allow_writes").and_then(|v| v.as_bool()) { c.mcp_allow_writes = v; }
+            if let Some(v) = b.get("mcp_allow_publish").and_then(|v| v.as_bool()) { c.mcp_allow_publish = v; }
             if let Some(v) = s(b, "user_agent") { c.user_agent = v.to_string(); }
             c.save(&self.data_dir)?;
         }

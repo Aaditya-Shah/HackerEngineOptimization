@@ -16,6 +16,9 @@ pub struct Config {
     pub mcp_allow_writes: bool,
     #[serde(default = "default_ua")]
     pub user_agent: String,
+    /// Let MCP clients publish approved CMS changes (off by default; publishing from the app or CLI always works).
+    #[serde(default)]
+    pub mcp_allow_publish: bool,
 }
 
 fn yes() -> bool { true }
@@ -39,6 +42,7 @@ impl Config {
             allow_private_default: false,
             mcp_allow_writes: true,
             user_agent: default_ua(),
+            mcp_allow_publish: false,
         };
         c.save(dir)?;
         Ok(c)

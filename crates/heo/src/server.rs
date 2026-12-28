@@ -23,6 +23,8 @@ pub struct Ctx { pub app: App, pub loopback: bool, pub sessions: Arc<parking_lot
 
 type R = Result<Response, Response>;
 
+fn qi(q: &HashMap<String, String>, k: &str) -> Option<i64> { q.get(k).and_then(|s| s.parse().ok()) }
+
 fn fail(e: anyhow::Error) -> Response {
     let code = StatusCode::from_u16(err_status(&e)).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     (code, Json(json!({"error": e.to_string()}))).into_response()
@@ -110,7 +112,43 @@ pub fn router(ctx: Ctx) -> Router {
         .route("/ranks/competitors", get(|State(c): State<Ctx>, Query(q): Query<HashMap<String, String>>| async move { j(c.app.serp_competitors(q.get("site_id").and_then(|s| s.parse().ok()).unwrap_or(0))) }))
         .route("/keywords/data", post(|State(c): State<Ctx>, Json(b): Json<Value>| async move { j(c.app.keyword_data(&b).await) }))
         .route("/crawls/compare", get(|State(c): State<Ctx>, Query(q): Query<HashMap<String, String>>| async move {
-            j(c.app.compare_crawls(q.get("before").and_then(|s| s.parse().ok()).unwrap_or(0), q.get("after").and_then(|s| s.parse().ok()).unwrap_or(0))) }));
+            j(c.app.compare_crawls(q.get("before").and_then(|s| s.parse().ok()).unwrap_or(0), q.get("after").and_then(|s| s.parse().ok()).unwrap_or(0))) }))
+        // ---- stage 3: content studio ----
+        .route("/content/analyze", post(|State(c): State<Ctx>, Json(b): Json<Value>| async move { j(c.app.content_analyze(&b).await) }))
+        .route("/content/generate", post(|State(c): State<Ctx>, Json(b): Json<Value>| async move { j(c.app.content_generate(&b).await) }))
+        .route("/content/docs", get(|State(c): State<Ctx>, Query(q): Query<HashMap<String, String>>| async move { j(c.app.list_docs(qi(&q, "site_id"))) })
+            .post(|State(c): State<Ctx>, Json(b): Json<Value>| async move { j(c.app.save_doc(&b)) }))
+        .route("/content/docs/{id}", get(|State(c): State<Ctx>, Path(id): Path<i64>| async move { j(c.app.get_doc(id)) })
+            .delete(|State(c): State<Ctx>, Path(id): Path<i64>| async move { j(c.app.delete_doc(id)) }))
+        .route("/content/versions/{id}", get(|State(c): State<Ctx>, Path(id): Path<i64>| async move { j(c.app.doc_version(id)) }))
+        .route("/content/html", post(|Json(b): Json<Value>| async move { Json(json!({"html": heo_engine::content::markdown_to_html(b["markdown"].as_str().unwrap_or(""))})) }))
+        // ---- backlinks ----
+        .route("/backlinks", get(|State(c): State<Ctx>, Query(q): Query<HashMap<String, String>>| async move { j(c.app.backlinks_overview(qi(&q, "site_id").unwrap_or(0))) }))
+        .route("/backlinks/refresh", post(|State(c): State<Ctx>, Json(b): Json<Value>| async move { j(c.app.backlinks_refresh(&b).await) }))
+        .route("/backlinks/gap", post(|State(c): State<Ctx>, Json(b): Json<Value>| async move { j(c.app.backlink_gap(&b).await) }))
+        .route("/link-monitor", get(|State(c): State<Ctx>, Query(q): Query<HashMap<String, String>>| async move { j(c.app.link_monitor_list(qi(&q, "site_id").unwrap_or(0))) })
+            .post(|State(c): State<Ctx>, Json(b): Json<Value>| async move { j(c.app.link_monitor_add(&b)) }))
+        .route("/link-monitor/{id}", delete(|State(c): State<Ctx>, Path(id): Path<i64>| async move { j(c.app.link_monitor_remove(id)) }))
+        .route("/link-monitor/check", post(|State(c): State<Ctx>, Json(b): Json<Value>| async move { j(c.app.link_monitor_check(b["site_id"].as_i64().unwrap_or(0)).await) }))
+        // ---- CMS publishing (propose → preview → publish → rollback) ----
+        .route("/cms/{site}", get(|State(c): State<Ctx>, Path(site): Path<i64>| async move { j(c.app.cms_status(site)) })
+            .delete(|State(c): State<Ctx>, Path(site): Path<i64>| async move { j(c.app.cms_disconnect(site)) }))
+        .route("/cms/connect", post(|State(c): State<Ctx>, Json(b): Json<Value>| async move { j(c.app.cms_connect(&b)) }))
+        .route("/cms/{site}/test", post(|State(c): State<Ctx>, Path(site): Path<i64>| async move { j(c.app.cms_test(site).await) }))
+        .route("/cms/{site}/items", get(|State(c): State<Ctx>, Path(site): Path<i64>, Query(q): Query<HashMap<String, String>>| async move {
+            j(c.app.cms_items(site, q.get("type").map(|s| s.as_str()).unwrap_or("post"), q.get("search").map(|s| s.as_str())).await) }))
+        .route("/cms/{site}/item", get(|State(c): State<Ctx>, Path(site): Path<i64>, Query(q): Query<HashMap<String, String>>| async move {
+            j(c.app.cms_item(site, q.get("type").map(|s| s.as_str()).unwrap_or("post"), q.get("id").map(|s| s.as_str()).unwrap_or("")).await) }))
+        .route("/cms/{site}/changes", get(|State(c): State<Ctx>, Path(site): Path<i64>, Query(q): Query<HashMap<String, String>>| async move { j(c.app.cms_changes(site, q.get("status").map(|s| s.as_str()))) }))
+        .route("/cms/changes", post(|State(c): State<Ctx>, Json(mut b): Json<Value>| async move { b["proposed_by"] = json!("user"); j(c.app.cms_propose(&b).await) }))
+        .route("/cms/changes/{id}", get(|State(c): State<Ctx>, Path(id): Path<i64>| async move { j(c.app.cms_change(id)) }))
+        .route("/cms/changes/{id}/reject", post(|State(c): State<Ctx>, Path(id): Path<i64>| async move { j(c.app.cms_reject(id)) }))
+        .route("/cms/changes/{id}/publish", post(|State(c): State<Ctx>, Path(id): Path<i64>, Json(b): Json<Value>| async move {
+            if b["confirm"] != true { return j::<Value>(Err(heo_engine::app::bad("publishing needs {\"confirm\": true}"))); }
+            j(c.app.cms_publish(id, b["force"] == true).await) }))
+        .route("/cms/changes/{id}/rollback", post(|State(c): State<Ctx>, Path(id): Path<i64>, Json(b): Json<Value>| async move {
+            if b["confirm"] != true { return j::<Value>(Err(heo_engine::app::bad("rollback needs {\"confirm\": true}"))); }
+            j(c.app.cms_rollback(id).await) }));
 
     Router::new()
         .nest("/api", api)

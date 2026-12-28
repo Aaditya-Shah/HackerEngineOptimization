@@ -27,6 +27,9 @@ pub mod rank;
 pub mod google;
 pub mod compare;
 pub mod xlsx;
+pub mod content;
+pub mod backlinks;
+pub mod cms;
 
 pub use app::App;
 

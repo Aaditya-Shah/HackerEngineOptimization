@@ -4,11 +4,11 @@ One Rust platform for **SEO, AEO (answer engines) and GEO (generative engines / 
 
 Made by **Aaditya Shah** · [LinkedIn](https://www.linkedin.com/in/skillaaditya/) · [GitHub](https://github.com/Aaditya-Shah)
 
-> Version 0.2.0 — stage 2. See [docs/IMPLEMENTATION_ROADMAP.md](docs/IMPLEMENTATION_ROADMAP.md) for the honest feature matrix: what works, what is an adapter waiting for keys, and what is planned.
+> Version 0.3.0 — stage 3. See [docs/IMPLEMENTATION_ROADMAP.md](docs/IMPLEMENTATION_ROADMAP.md) for the honest feature matrix: what works, what is an adapter waiting for keys, and what is planned.
 
 ## What it does today
 
-| Area | Works in 0.1 |
+| Area | Works in 0.3 |
 |---|---|
 | **Crawler** | Async, concurrent, robots.txt (RFC 9309 incl. wildcards), crawl-delay, XML sitemaps + sitemap indexes, redirect chains and loops, live progress, cancel, SSRF protection |
 | **Technical SEO audit** | 55 checks: status codes, broken internal links, redirect chains, titles/descriptions (missing, length, duplicates), H1/heading outline, thin content, near-duplicates (SimHash), canonicals (missing/elsewhere/broken), noindex, sitemap hygiene, orphans, depth, hreflang (validity + return links), Open Graph, JSON-LD (presence + errors), viewport, lang, HTTPS, mixed content, security headers, JS-only content, nofollow internal links, URL hygiene. Every finding has severity, evidence, why it matters, fix, example code, impact and how to verify |
@@ -25,18 +25,21 @@ Made by **Aaditya Shah** · [LinkedIn](https://www.linkedin.com/in/skillaaditya/
 | **Search Console / GA4 / Bing** | Google sign-in (your OAuth client, PKCE, loopback): clicks, impressions, CTR, position by query/page/date/country/device vs the previous period; GA4 sessions by source with **AI assistant referrals** (ChatGPT, Perplexity, Gemini, Copilot, Claude…), daily AI trend and AI landing pages; Bing queries |
 | **JavaScript rendering** | Optional crawl mode that renders pages with the installed Edge/Chrome and flags content that only appears after JavaScript |
 | **Crawl comparison** | Fixed vs new issues, score change, pages added/removed, status changes |
+| **Content studio** | Analyse a URL, HTML or Markdown draft for a target keyword (placement, density, readability, outline, coverage of your related keywords and questions, entities, internal link ideas from your crawl, near-duplicates, stale years) offline; write briefs (using your real rank-tracker top 10), outlines, drafts, rewrites, titles/descriptions and FAQs with your own AI provider; documents with version history, Markdown → HTML. AI output is always labelled as a draft |
+| **Backlinks** | DataForSEO backlink summary and top 1,000 links, new and lost since the last refresh, anchors, top referring domains, links to broken pages (reclamation), spam score (labelled as DataForSEO's), competitor gap. Free **link monitor** checks pages you know link to you (live, missing, rel, anchor) |
+| **Publishing** | WordPress (posts, pages, new drafts; application password) and Shopify (products incl. SEO title/description, pages; Admin API token). Every edit is a **proposed change** with a before/after diff; you publish it, HEO re-reads the live value first and refuses if someone changed it, and one click rolls it back. MCP agents can propose; publishing over MCP is off unless you turn it on |
 | **Reports** | HTML (self-contained), PDF (printed by your Edge/Chrome), Excel (Summary, Findings, Pages), Markdown, JSON, CSV |
-| **MCP server** | stdio + Streamable HTTP, 40 tools with JSON schemas and validation, resources + templates, prompts, progress notifications, structured output, write-permission switch, destructive tools need `confirm=true`, session ids, Origin/Host validation, bearer token |
+| **MCP server** | stdio + Streamable HTTP, 55 tools with JSON schemas and validation, resources + templates, prompts, progress notifications, structured output, write-permission switch, destructive tools need `confirm=true`, session ids, Origin/Host validation, bearer token |
 | **MCP client** | Connect external servers over stdio or HTTP (SSE responses parsed), list tools/resources/prompts, call tools, call log; optional **bridge** re-exposes chosen external tools through HEO's own MCP server as `ext__<server>__<tool>` |
 | **Automations** | Crawl → report → llms.txt draft → AI access → visibility, every N hours, stored in the DB (survive restarts), run logs |
 | **Desktop app** | macOS/Windows-style UI (light/dark, command palette Ctrl/Cmd+K, keyboard shortcuts, live progress) opened in its own app window |
 | **Security** | Keys encrypted (ChaCha20-Poly1305, per-install key), token auth, loopback-only by default, DNS-rebinding + Origin checks, SSRF guard on crawler and fetches, CSP on the UI |
 
-HEO never publishes changes to your website. It produces findings, drafts and JSON-LD for you (or your coding agent) to apply.
+HEO never changes your website on its own. Edits to WordPress or Shopify are proposed changes that wait for you to press Publish (or `heo cms publish ID --yes`), and each one can be rolled back.
 
 ## Install
 
-Windows: unzip `HEO-0.2.0-windows-x64.zip`, double-click **heo-desktop.exe** (opens the app window), or use **heo.exe** in a terminal.
+Windows: unzip `HEO-0.3.0-windows-x64.zip`, double-click **heo-desktop.exe** (opens the app window), or use **heo.exe** in a terminal.
 Linux: unzip, run `./heo app` or `./heo --help`.
 From source: `cargo build --release` (Rust 1.80+). See [QUICKSTART.md](QUICKSTART.md).
 

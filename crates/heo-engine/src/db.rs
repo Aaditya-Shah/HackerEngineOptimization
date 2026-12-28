@@ -56,6 +56,19 @@ ALTER TABLE sites ADD COLUMN links TEXT NOT NULL DEFAULT '{}';
 ALTER TABLE keywords ADD COLUMN cpc REAL;
 ALTER TABLE keywords ADD COLUMN data_updated_at TEXT;
 "#,
+r#"
+CREATE TABLE content_docs (id INTEGER PRIMARY KEY, site_id INTEGER REFERENCES sites(id) ON DELETE CASCADE, kind TEXT NOT NULL, title TEXT NOT NULL, keyword TEXT NOT NULL DEFAULT '',
+  body TEXT NOT NULL, meta TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL DEFAULT 'draft', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE content_versions (id INTEGER PRIMARY KEY, doc_id INTEGER NOT NULL REFERENCES content_docs(id) ON DELETE CASCADE, body TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
+CREATE TABLE backlink_snapshots (id INTEGER PRIMARY KEY, site_id INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE, target TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '{}',
+  items TEXT NOT NULL DEFAULT '[]', fetched_at TEXT NOT NULL);
+CREATE TABLE link_monitor (id INTEGER PRIMARY KEY, site_id INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE, source_url TEXT NOT NULL, expected_target TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'unchecked', rel TEXT, anchor TEXT, found_url TEXT, http_status INTEGER, last_checked TEXT, last_ok_at TEXT, note TEXT NOT NULL DEFAULT '', UNIQUE(site_id, source_url));
+CREATE TABLE cms_connections (site_id INTEGER PRIMARY KEY REFERENCES sites(id) ON DELETE CASCADE, kind TEXT NOT NULL, base_url TEXT NOT NULL, data_sealed TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE cms_changes (id INTEGER PRIMARY KEY, site_id INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE, kind TEXT NOT NULL, item_type TEXT NOT NULL, item_id TEXT NOT NULL,
+  item_title TEXT NOT NULL DEFAULT '', item_url TEXT, field TEXT NOT NULL, before_value TEXT, after_value TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', proposed_by TEXT NOT NULL DEFAULT 'user',
+  status TEXT NOT NULL DEFAULT 'proposed', error TEXT, created_at TEXT NOT NULL, published_at TEXT, rolled_back_at TEXT);
+"#,
 ];
 
 impl Db {

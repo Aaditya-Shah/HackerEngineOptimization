@@ -14,7 +14,13 @@
    - **DataForSEO** or **SerpApi** for rank tracking (Rank Tracker) and DataForSEO for search volume/CPC/difficulty (Keywords → Get volume & CPC). These are paid by the provider.
    - **Google Search Console + GA4**: in Google Cloud Console create a project → enable "Google Search Console API", "Google Analytics Data API" and "Google Analytics Admin API" → OAuth consent screen (External, add yourself as a test user) → Credentials → Create OAuth client ID → type **Desktop app**. Paste the client ID and secret into Integrations → Save → **Connect Google**, sign in, then open Search & Traffic and link each site to its properties.
    - **Bing Webmaster Tools**: Settings → API access → copy the API key into Integrations.
-9. **Automate**: Automations → steps + "every N hours". They run while HEO is open (`heo app` or `heo serve`).
+9. **Content Studio**: analyse a page or a pasted draft for a keyword, then write a brief, outline, draft, rewrite, titles/descriptions or FAQ with one of your AI providers. Everything is saved under Documents with versions; check facts before publishing.
+10. **Backlinks**: connect DataForSEO, then Backlinks → Refresh. The free Link monitor tab watches pages you already know link to you.
+11. **Publishing** (WordPress or Shopify):
+   - WordPress: Users → Profile → Application Passwords → add one named "HEO". Use an Editor account where you can.
+   - Shopify: Settings → Apps → Develop apps → create an app with product and content read/write scopes → install → copy the Admin API access token.
+   - Publishing → Connect → open an item → propose a change → Changes → review the diff → Publish. Roll back from the same screen.
+12. **Automate**: Automations → steps + "every N hours". They run while HEO is open (`heo app` or `heo serve`).
 
 Data lives in your OS data folder under `HEO` (Windows: `%APPDATA%\HEO`), or `--data-dir` / `HEO_DATA_DIR`.
 Local dev sites (localhost, 192.168.x.x) are blocked by default; enable "allow private" in Settings, per crawl, or use `--local` on the CLI.
