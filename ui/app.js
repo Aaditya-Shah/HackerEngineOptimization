@@ -1041,6 +1041,12 @@ const NAV = [
     { id: 'backlinks', label: 'Backlinks', icon: 'link', href: '#/backlinks', key: 'b', desc: 'Links, gap, monitor' },
     { id: 'publishing', label: 'Publishing', icon: 'upload', href: '#/publishing', key: 'u', desc: 'WordPress & Shopify' },
   ] },
+  { group: 'Agency', items: [
+    { id: 'agent', label: 'Agent Hub', icon: 'terminal', href: '#/agent', key: 'h', desc: 'Playbooks, setup, plans' },
+    { id: 'clients', label: 'Clients', icon: 'folder', href: '#/clients', key: 'y', desc: 'Targets, estimates, progress' },
+    { id: 'alerts', label: 'Alerts', icon: 'alert', href: '#/alerts', key: 'q', desc: 'Drops, gains, losses' },
+    { id: 'plugins', label: 'Plugins', icon: 'layers', href: '#/plugins', key: 'z', desc: 'Extensions' },
+  ] },
   { group: 'Connect', items: [
     { id: 'integrations', label: 'Integrations', icon: 'link', href: '#/integrations', key: 'i', desc: 'Data providers' },
     { id: 'providers', label: 'AI Providers', icon: 'providers', href: '#/providers', key: 'p' },
@@ -1082,6 +1088,11 @@ const ROUTES = [
   ['content', pageContent, 'content'],
   ['backlinks', pageBacklinks, 'backlinks'],
   ['publishing', pagePublishing, 'publishing'],
+  ['agent', pageAgent, 'agent'],
+  ['clients', pageClients, 'clients'],
+  ['clients/:id', pageClientDetail, 'clients'],
+  ['alerts', pageAlerts, 'alerts'],
+  ['plugins', pagePlugins, 'plugins'],
 ];
 
 function parseHash() {
@@ -3088,6 +3099,8 @@ const AUTOMATION_STEPS = [
   { id: 'keyword_data', label: 'Refresh keyword volumes', desc: 'Search volume, CPC and difficulty from DataForSEO' },
   { id: 'backlinks', label: 'Refresh backlinks', desc: 'Backlinks and new/lost links from DataForSEO (uses your quota)' },
   { id: 'link_monitor', label: 'Check monitored links', desc: 'Free: confirms known linking pages still link to you' },
+  { id: 'alerts', label: 'Check alerts', desc: 'Records rank drops, score drops, lost links and AI visibility changes' },
+  { id: 'client_report', label: 'Save client reports', desc: 'Writes an HTML progress report for each client of this site' },
 ];
 
 async function automationDialog(existing, onSaved) {
@@ -3776,13 +3789,13 @@ function contentWriteTab(siteId, p) {
   const out = h('div', { class: 'mt-16' });
   asyncSection(p, () => store.getProviders(true), (providers) => {
     if (!providers.length) return card({ body: empty({ iconName: 'providers', title: 'Add an AI provider first', text: 'Writing uses your own OpenAI, Anthropic, Gemini, Ollama or other provider. HEO never writes with a hidden model.', action: btn('AI Providers', { kind: 'primary', href: '#/providers' }) }) });
-    const kind = select([{ value: 'brief', label: 'Content brief' }, { value: 'outline', label: 'Outline' }, { value: 'draft', label: 'Full draft' }, { value: 'rewrite', label: 'Rewrite / improve' }, { value: 'metadata', label: 'Titles & meta descriptions' }, { value: 'faq', label: 'FAQ from text' }], 'brief', { 'aria-label': 'What to write', style: { width: 'auto' } });
+    const kind = select([{ value: 'brief', label: 'Content brief' }, { value: 'outline', label: 'Outline' }, { value: 'draft', label: 'Full draft' }, { value: 'rewrite', label: 'Rewrite / improve' }, { value: 'metadata', label: 'Titles & meta descriptions' }, { value: 'faq', label: 'FAQ from text' }, { value: 'marketing_plan', label: '90-day marketing plan' }, { value: 'press_release', label: 'Press release' }, { value: 'pr_pitch', label: 'PR pitch email' }, { value: 'outreach_email', label: 'Outreach email' }, { value: 'social_post', label: 'Social posts' }, { value: 'newsletter', label: 'Newsletter' }], 'brief', { 'aria-label': 'What to write', style: { width: 'auto' } });
     const prov = select(providers.map((x) => ({ value: x.id, label: `${x.name} · ${x.model}` })), providers[0].id, { 'aria-label': 'AI provider', style: { width: 'auto' } });
     const kw = input({ placeholder: 'Target keyword', 'aria-label': 'Target keyword' });
     const src = textarea({ rows: 8, placeholder: 'Brief or outline to follow, or the text to rewrite', 'aria-label': 'Source text' });
     const instr = input({ placeholder: 'Extra instruction, e.g. “shorter, for beginners”', 'aria-label': 'Instruction' });
     const pageUrl = input({ placeholder: 'Page URL (for titles & descriptions)', 'aria-label': 'Page URL' });
-    const sync = () => { const k = kind.value; src.parentElement.hidden = !['draft', 'rewrite', 'faq', 'metadata'].includes(k); instr.parentElement.hidden = k !== 'rewrite'; pageUrl.parentElement.hidden = k !== 'metadata'; };
+    const sync = () => { const k = kind.value; src.parentElement.hidden = !['draft', 'rewrite', 'faq', 'metadata', 'press_release', 'pr_pitch', 'outreach_email', 'social_post', 'newsletter'].includes(k); instr.parentElement.hidden = !['rewrite', 'marketing_plan', 'press_release', 'pr_pitch', 'outreach_email', 'social_post', 'newsletter'].includes(k); pageUrl.parentElement.hidden = k !== 'metadata'; };
     const go = btn('Write', { kind: 'primary', iconName: 'sparkle' });
     go.addEventListener('click', () => runBusy(go, async () => {
       const d = await POST('/content/generate', { kind: kind.value, provider_id: Number(prov.value), site_id: siteId, keyword: kw.value.trim() || undefined, source_text: src.value || undefined, instruction: instr.value.trim() || undefined, url: pageUrl.value.trim() || undefined });
@@ -3793,7 +3806,7 @@ function contentWriteTab(siteId, p) {
     return h('div', null, card({ title: 'Write with AI', body: h('div', { class: 'stack-sm' },
       h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))' } }, field('What', kind), field('Provider', prov), field('Keyword', kw)),
       field('Source', src), field('Instruction', instr), field('Page', pageUrl),
-      h('div', { class: 'row' }, go, h('span', { class: 'small muted' }, 'Uses your provider quota. The prompt tells the model not to invent facts, quotes or numbers, but always check them.'))) }), out);
+      h('div', { class: 'row' }, go, h('span', { class: 'small muted' }, 'Uses your provider quota. The prompt tells the model not to invent facts, quotes or numbers, but always check them. HEO never sends emails or posts; you send what you approve.'))) }), out);
   });
 }
 
@@ -4064,4 +4077,230 @@ function cmsNewDraft(siteId, p, docId) {
     toast(`Change #${c.id} proposed. Publishing it creates an unpublished WordPress draft.`, { type: 'success', timeout: 7000 });
   }));
   append(p, card({ title: 'New WordPress draft', sub: 'Publishing this change creates a draft post in WordPress; it does not go live until you publish it there.', body: h('div', { class: 'stack-sm' }, field('Title', title), body, h('div', null, propose)) }));
+}
+
+/* Agent Hub (stage 4) ------------------------------------------------------ */
+
+async function pageAgent(ctx) {
+  append(ctx.root, pageHead('Agent Hub', 'Connect your own AI agent (OpenCode, Claude Code, Claude Desktop, Cursor…) to HEO over MCP. HEO gives it playbooks, every tool, and a data-backed plan for each site. Your agent proposes; you approve anything that costs money, contacts people or changes a live site.'));
+  const setupEl = h('div'); const pbEl = h('div', { class: 'mt-16' }); const planEl = h('div', { class: 'mt-16' });
+  append(ctx.root, setupEl, pbEl, planEl);
+  asyncSection(setupEl, () => GET('/agent/setup'), (v) => card({ title: 'Connect an agent', sub: 'Copy one of these into your agent’s settings', body: tabs([
+    { id: 'opencode', label: 'OpenCode', render: (p) => append(p, codeBlock(JSON.stringify(v.opencode, null, 2), { label: 'opencode.json', filename: 'opencode.json' }), h('div', { class: 'small muted mt-8' }, 'Put AGENTS.md (below) next to it so the agent knows how to drive HEO.')) },
+    { id: 'claude-code', label: 'Claude Code', render: (p) => append(p, codeBlock(v.claude_code, { label: 'Terminal' })) },
+    { id: 'claude-desktop', label: 'Claude Desktop', render: (p) => append(p, codeBlock(JSON.stringify(v.claude_desktop, null, 2), { label: 'claude_desktop_config.json' })) },
+    { id: 'http', label: 'HTTP', render: (p) => append(p, codeBlock(`${v.http.url}\n${v.http.header}`, { label: 'Streamable HTTP endpoint' })) },
+    { id: 'agents', label: 'AGENTS.md', render: (p) => append(p, codeBlock(v.agents_md, { label: 'AGENTS.md', filename: 'AGENTS.md', wrap: true, maxHeight: '360px' })) },
+  ], 'opencode', () => {}, { label: 'Agent setup' }) }));
+  asyncSection(pbEl, () => GET('/agent/playbooks'), (list) => {
+    const view = h('div', { class: 'mt-8' });
+    const show = async (name) => { const r = await GET(`/agent/playbooks/${encodeURIComponent(name.replace('/', '~'))}`); mount(view, codeBlock(r.text, { label: name, filename: `${name.replace('/', '-')}.md`, wrap: true, maxHeight: '420px' })); };
+    return card({ title: 'Playbooks', sub: 'System instructions your agent reads over MCP (prompts heo_* and resources heo://playbooks/*)', body: h('div', null,
+      h('div', { class: 'chip-list' }, list.map((p) => h('button', { class: 'chip', type: 'button', title: p.description, onclick: () => show(p.name) }, p.title))), view) });
+  });
+  const area = h('div'); planEl.appendChild(area);
+  await withSitePicker(area, ctx, (siteId, body) => { clear(body); planPanel(siteId, body); });
+}
+
+function planPanel(siteId, el) {
+  asyncSection(el, () => GET(`/agent/plan${qs({ site_id: siteId })}`), (p) => {
+    const areaKind = (a) => ({ technical: 'neutral', content: 'ok', ai_search: 'warn', performance: 'neutral', authority: 'ok', data: 'neutral' }[a] || 'neutral');
+    return h('div', { class: 'stack' },
+      card({ title: 'Optimization plan', sub: `${p.actions.length} actions · about ${p.total_effort_hours_estimate} hours (HEO estimate)`, flush: true, body: p.actions.length ? dataTable([
+        { key: 'priority', label: 'Priority', align: 'right', defaultDir: 'desc' },
+        { key: 'area', label: 'Area', render: (a) => badge(a.area.replace('_', ' '), areaKind(a.area)) },
+        { key: 'title', label: 'Action', render: (a) => h('div', null, h('div', { class: 'cell-main' }, a.title), h('div', { class: 'small muted' }, a.why)) },
+        { key: 'tools', label: 'Tools', sortable: false, render: (a) => h('div', { class: 'chip-list' }, (a.tools || []).map((t) => h('code', { class: 'small' }, t))) },
+        { key: 'effort_hours_estimate', label: 'Hours (est.)', align: 'right' },
+      ], p.actions, { initialSort: { key: 'priority', dir: 'desc' }, filterPlaceholder: 'Filter actions…', label: 'Plan' }) : empty({ title: 'Nothing to plan yet', text: 'Crawl the site first.', compact: true }) }),
+      h('div', { class: 'small muted' }, p.note));
+  });
+}
+
+/* Clients --------------------------------------------------------------------- */
+
+async function pageClients(ctx) {
+  const add = btn('New client', { kind: 'primary', iconName: 'plus', onClick: () => clientDialog(() => load()) });
+  append(ctx.root, pageHead('Clients', 'Run SEO client work: target keywords with baselines, effort and price estimates, change requests, opportunity scores and progress reports. Estimates and scores are labelled as such — no tool can promise a #1 ranking.', add));
+  const listEl = h('div'); ctx.root.appendChild(listEl);
+  const load = () => asyncSection(listEl, () => GET('/clients'), (rows) => rows.length ? card({ flush: true, body: dataTable([
+    { key: 'name', label: 'Client', render: (c) => h('a', { href: `#/clients/${c.id}`, class: 'cell-main' }, c.name) },
+    { key: 'site_url', label: 'Site', render: (c) => h('span', { class: 'small' }, c.site_url || '—') },
+    { key: 'targets', label: 'Targets', align: 'right' },
+    { key: 'open_requests', label: 'Open requests', align: 'right' },
+    { key: 'hourly_rate', label: 'Rate', align: 'right', render: (c) => `${c.currency} ${c.hourly_rate}/h` },
+    { key: 'status', label: 'Status', render: (c) => badge(c.status, c.status === 'active' ? 'ok' : 'neutral') },
+  ], rows, { label: 'Clients' }) }) : card({ body: empty({ iconName: 'sites', title: 'No clients yet', text: 'Add a client with their website, then their target keywords.', action: add }) }));
+  load();
+}
+
+function clientDialog(done) {
+  const name = input({ placeholder: 'Client or company name' }); const url = input({ placeholder: 'https://client-site.example' });
+  const rate = input({ type: 'number', value: 50, min: 0, step: 1 }); const cur = input({ value: 'USD', style: { width: '90px' } }); const contact = input({ placeholder: 'Contact (optional)' });
+  const m = modal({ title: 'New client', body: h('div', { class: 'stack-sm' }, field('Name', name), field('Website', url), h('div', { class: 'grid g-2' }, field('Hourly rate', rate), field('Currency', cur)), field('Contact', contact)),
+    actions: [btn('Cancel', { onClick: () => m.close() }), btn('Create', { kind: 'primary', onClick: async () => {
+      if (!name.value.trim()) { toast('Enter a name', { type: 'error' }); return; }
+      const c = await POST('/clients', { name: name.value.trim(), url: url.value.trim() || undefined, hourly_rate: Number(rate.value) || 50, currency: cur.value.trim() || 'USD', contact: contact.value.trim() });
+      store.getSites && store.getSites(true); m.close(); go(`#/clients/${c.id}`); if (done) done();
+    } })] });
+}
+
+async function pageClientDetail(ctx) {
+  const id = Number(ctx.params.id);
+  let c; try { c = await GET(`/clients/${id}`); } catch (err) { mount(ctx.root, errorBox(err)); return; }
+  const report = btn('Download report', { iconName: 'download', size: 'sm', onClick: () => downloadFile(`/clients/${id}/report.html`, `${c.name}-seo-report.html`) });
+  const del = btn('Delete', { size: 'sm', kind: 'ghost', iconName: 'trash', onClick: async () => { if (await confirmDialog(`Delete client “${c.name}” with its targets and change requests? The site and its data stay.`)) { await DEL(`/clients/${id}`); go('#/clients'); } } });
+  append(ctx.root, pageHead(c.name, `${c.site_url || 'No site linked'} · ${c.currency} ${c.hourly_rate}/h`, h('div', { class: 'row' }, report, del)));
+  const body = h('div'); ctx.root.appendChild(body);
+  mount(body, tabs([
+    { id: 'targets', label: 'Targets', count: c.targets.length, render: (p) => clientTargets(id, c, p) },
+    { id: 'requests', label: 'Change requests', count: c.change_requests.filter((r) => r.status === 'open' || r.status === 'in_progress').length, render: (p) => clientRequests(id, c, p) },
+    { id: 'estimate', label: 'Estimate', render: (p) => clientEstimate(id, c, p) },
+    { id: 'progress', label: 'Progress', render: (p) => clientProgress(id, p) },
+    { id: 'log', label: 'History', render: (p) => append(p, card({ body: c.log.length ? h('ul', { class: 'small' }, c.log.map((l) => h('li', null, `${fmt.time(l.at)} · ${l.text}`))) : empty({ title: 'Nothing yet', compact: true }) })) },
+  ], ctx.query.tab || 'targets', () => {}, { label: 'Client' }));
+}
+
+function clientTargets(id, c, p) {
+  const kws = textarea({ rows: 3, placeholder: 'One keyword per line', 'aria-label': 'Keywords' });
+  const pos = input({ type: 'number', value: 3, min: 1, max: 100, style: { width: '90px' }, 'aria-label': 'Target position' });
+  const add = btn('Add targets', { kind: 'primary', size: 'sm', iconName: 'plus' });
+  const out = h('div', { class: 'mt-16' });
+  add.addEventListener('click', () => runBusy(add, async () => { await POST(`/clients/${id}/targets`, { keywords: kws.value.split('\n').map((x) => x.trim()).filter(Boolean), target_position: Number(pos.value) || 3 }); kws.value = ''; load(); }));
+  append(p, card({ title: 'Target keywords', sub: 'They are also added to the site’s Keywords list. The current position becomes the baseline when rank data exists.', body: h('div', { class: 'stack-sm' }, kws, h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Target position'), pos, add)) }), out);
+  const load = () => asyncSection(out, () => GET(`/clients/${id}/opportunities`), (o) => card({ title: 'Targets and opportunity', sub: o.label, flush: true, body: o.items.length ? dataTable([
+    { key: 'keyword', label: 'Keyword', render: (t) => h('span', { class: 'cell-main' }, t.keyword) },
+    { key: 'baseline_position', label: 'Start', align: 'right', render: (t) => t.baseline_position ?? h('span', { class: 'faint' }, '—') },
+    { key: 'current_position', label: 'Now', align: 'right', render: (t) => (t.current_position == null ? h('span', { class: 'faint', title: 'Not in the top 100 or not checked yet' }, '—') : h('strong', null, String(t.current_position))) },
+    { key: 'target_position', label: 'Target', align: 'right' },
+    { key: 'volume', label: 'Volume', align: 'right', render: (t) => (t.volume == null ? h('span', { class: 'faint' }, '—') : NF.format(t.volume)) },
+    { key: 'difficulty', label: 'Difficulty', align: 'right', render: (t) => (t.difficulty == null ? h('span', { class: 'faint' }, '—') : Math.round(t.difficulty)) },
+    { key: 'opportunity_score', label: 'Opportunity', align: 'right', defaultDir: 'desc', render: (t) => h('span', { title: t.reasons.join('; ') }, badge(String(t.opportunity_score), t.opportunity_score >= 70 ? 'ok' : t.opportunity_score >= 45 ? 'warn' : 'neutral')) },
+  ], o.items, { initialSort: { key: 'opportunity_score', dir: 'desc' }, label: 'Targets' }) : empty({ title: 'No targets yet', compact: true }) }));
+  load();
+}
+
+function clientRequests(id, c, p) {
+  const title = input({ placeholder: 'What needs doing', 'aria-label': 'Title' });
+  const pr = select([{ value: 'high', label: 'High' }, { value: 'medium', label: 'Medium' }, { value: 'low', label: 'Low' }], 'medium', { 'aria-label': 'Priority', style: { width: 'auto' } });
+  const hrs = input({ type: 'number', min: 0, step: 0.5, placeholder: 'Hours', style: { width: '100px' }, 'aria-label': 'Estimated hours' });
+  const add = btn('Add', { size: 'sm', iconName: 'plus' });
+  const fromPlan = btn('Create from plan', { size: 'sm', kind: 'primary', iconName: 'sparkle' });
+  const listEl = h('div', { class: 'mt-16' });
+  let rows = c.change_requests;
+  add.addEventListener('click', () => runBusy(add, async () => { if (!title.value.trim()) return; await POST(`/clients/${id}/requests`, { title: title.value.trim(), priority: pr.value, estimate_hours: hrs.value ? Number(hrs.value) : undefined }); title.value = ''; reload(); }));
+  fromPlan.addEventListener('click', () => runBusy(fromPlan, async () => { const r = await POST(`/clients/${id}/requests-from-plan`, { max: 10 }); toast(`Created ${r.created} change requests`, { type: 'success' }); reload(); }));
+  const reload = async () => { rows = (await GET(`/clients/${id}`)).change_requests; render(); };
+  const statusSel = (r) => { const s = select(['open', 'in_progress', 'done', 'cancelled'].map((x) => ({ value: x, label: x.replace('_', ' ') })), r.status, { 'aria-label': 'Status', style: { width: 'auto' } }); s.addEventListener('change', async () => { await PUT(`/requests/${r.id}`, { status: s.value }); toast('Updated', { type: 'success', timeout: 1500 }); }); return s; };
+  const render = () => mount(listEl, card({ flush: true, body: rows.length ? dataTable([
+    { key: 'id', label: '#', align: 'right' },
+    { key: 'title', label: 'Request', render: (r) => h('div', null, h('div', { class: 'cell-main' }, r.title), r.description ? h('div', { class: 'small muted' }, r.description.slice(0, 160)) : null) },
+    { key: 'priority', label: 'Priority', render: (r) => badge(r.priority, r.priority === 'high' ? 'bad' : r.priority === 'medium' ? 'warn' : 'neutral') },
+    { key: 'estimate_hours', label: 'Est. h', align: 'right' },
+    { key: 'status', label: 'Status', sortable: false, render: statusSel },
+    { key: 'source', label: 'From', render: (r) => h('span', { class: 'small muted' }, r.source) },
+  ], rows, { filterPlaceholder: 'Filter…', label: 'Change requests' }) : empty({ title: 'No change requests', text: 'Add one, or create them from the optimization plan.', compact: true }) }));
+  append(p, card({ body: h('div', { class: 'row', style: { flexWrap: 'wrap' } }, title, pr, hrs, add, fromPlan) }), listEl);
+  render();
+}
+
+function clientEstimate(id, c, p) {
+  const rate = input({ type: 'number', value: c.hourly_rate, min: 0, style: { width: '110px' }, 'aria-label': 'Hourly rate' });
+  const months = input({ type: 'number', value: 6, min: 1, max: 24, style: { width: '80px' }, 'aria-label': 'Months' });
+  const mh = input({ type: 'number', value: 10, min: 0, style: { width: '80px' }, 'aria-label': 'Hours per month' });
+  const goBtn = btn('Estimate', { kind: 'primary', size: 'sm', iconName: 'activity' });
+  const out = h('div', { class: 'mt-16' });
+  goBtn.addEventListener('click', () => runBusy(goBtn, async () => {
+    const e = await POST(`/clients/${id}/estimate`, { hourly_rate: Number(rate.value), months: Number(months.value), monthly_hours: Number(mh.value) });
+    const money = (x) => `${e.currency} ${NF.format(Math.round(x))}`;
+    const text = [`Estimate for ${e.client}`, ...e.lines.map((l) => `- ${l.item}: ${l.hours} h`), `One-off: ${e.one_off.hours} h, ${money(e.one_off.price_low)} – ${money(e.one_off.price_high)}`, `Retainer: ${e.retainer.hours_per_month} h/month, ${money(e.retainer.price_per_month)}/month for ${e.retainer.months} months (${e.retainer.covers})`, '', ...e.assumptions].join('\n');
+    mount(out, h('div', { class: 'stack' },
+      h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))' } },
+        kpiCard({ label: 'One-off work', value: `${e.one_off.hours} h`, iconName: 'activity' }),
+        kpiCard({ label: 'One-off price', value: `${money(e.one_off.price_low)} – ${money(e.one_off.price_high)}`, iconName: 'zap' }),
+        kpiCard({ label: 'Monthly retainer', value: money(e.retainer.price_per_month), iconName: 'refresh', foot: `${e.retainer.hours_per_month} h/month` })),
+      alertBox('info', 'Estimate only', e.label),
+      card({ title: 'Breakdown', flush: true, body: dataTable([{ key: 'item', label: 'Item' }, { key: 'hours', label: 'Hours', align: 'right' }], e.lines, { filter: false, label: 'Estimate lines' }) }),
+      codeBlock(text, { label: 'Copy into your proposal', wrap: true })));
+  }));
+  append(p, card({ title: 'Price and effort estimator', sub: 'Built from this site’s findings, rankings, AI visibility and backlinks', body: h('div', { class: 'row', style: { flexWrap: 'wrap' } }, h('span', { class: 'small muted' }, 'Rate'), rate, h('span', { class: 'small muted' }, 'Months'), months, h('span', { class: 'small muted' }, 'Hours/month'), mh, goBtn) }), out);
+}
+
+function clientProgress(id, p) {
+  asyncSection(p, () => GET(`/clients/${id}/progress`), (v) => h('div', { class: 'stack' },
+    h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))' } },
+      kpiCard({ label: 'Keywords improved', value: `${v.targets_improved} / ${v.targets_total}`, iconName: 'activity' }),
+      kpiCard({ label: 'At target', value: `${v.targets_reached} / ${v.targets_total}`, iconName: 'zap' }),
+      kpiCard({ label: 'Changes shipped', value: String(v.change_requests.done), iconName: 'check', foot: `${v.change_requests.hours_done} h` })),
+    v.health_score_history.length ? card({ title: 'Health score', body: sparkline(v.health_score_history.map((x) => x.score), { label: 'Health score over time' }) || '' }) : null,
+    v.ai_visibility_history.length ? card({ title: 'AI mention rate', body: sparkline(v.ai_visibility_history.map((x) => Math.round((x.mention_rate || 0) * 100)), { label: 'AI mention rate over time' }) || '' }) : null,
+    h('div', { class: 'small muted' }, v.note)));
+}
+
+/* Alerts ----------------------------------------------------------------------- */
+
+async function pageAlerts(ctx) {
+  const readAll = btn('Mark all read', { size: 'sm', iconName: 'check', onClick: async () => { await POST('/alerts/read', {}); load(); } });
+  append(ctx.root, pageHead('Alerts', 'Ranking drops and gains, health-score drops, new critical issues, lost backlinks, missing partner links and AI visibility changes. Add the “Check alerts” step to an automation to get them on a schedule.', readAll));
+  const listEl = h('div'); ctx.root.appendChild(listEl);
+  const load = () => asyncSection(listEl, () => GET('/alerts'), (rows) => card({ flush: true, body: rows.length ? dataTable([
+    { key: 'created_at', label: 'When', render: (a) => fmt.time(a.created_at) },
+    { key: 'site_name', label: 'Site' },
+    { key: 'severity', label: 'Level', render: (a) => badge(a.severity, a.severity === 'high' ? 'bad' : a.severity === 'medium' ? 'warn' : 'ok') },
+    { key: 'message', label: 'What happened', render: (a) => h('span', { class: a.read_at ? 'muted' : 'cell-main' }, a.message) },
+  ], rows, { filterPlaceholder: 'Filter alerts…', label: 'Alerts' }) : empty({ iconName: 'alert', title: 'No alerts', text: 'HEO compares each new measurement with the previous one and records changes here.', compact: true }) }));
+  load();
+}
+
+/* Plugins ----------------------------------------------------------------------- */
+
+async function pagePlugins(ctx) {
+  append(ctx.root, pageHead('Plugins', 'Extend HEO with plugins: agent instructions, playbooks, prompts and workflows that chain HEO tools. Drop a plugin.json or .zip here. Plugins install disabled, run no code inside HEO, and can never publish to your sites or delete data.'));
+  const drop = h('div', { class: 'dropzone', tabindex: '0', role: 'button', 'aria-label': 'Drop or choose a plugin file' }, icon('upload', 28), h('div', { class: 'cell-main' }, 'Drop plugin.json or a .zip here'), h('div', { class: 'small muted' }, 'or click to choose a file'));
+  const file = h('input', { type: 'file', accept: '.json,.zip', hidden: true });
+  const listEl = h('div', { class: 'mt-16' });
+  const install = async (f) => {
+    if (!f) return;
+    if (f.size > 5 * 1024 * 1024) { toast('Plugin files must be under 5 MB', { type: 'error' }); return; }
+    try {
+      let body;
+      if (f.name.toLowerCase().endsWith('.zip')) { const buf = new Uint8Array(await f.arrayBuffer()); let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000)); body = { zip_base64: btoa(bin), source: f.name }; }
+      else body = { manifest: await f.text(), source: f.name };
+      const p = await POST('/plugins', body);
+      toast(`${p.name} installed (disabled). Review it and enable it.`, { type: 'success', timeout: 6000 });
+      (p.warnings || []).forEach((w) => toast(w, { type: 'info', timeout: 9000 }));
+      load();
+    } catch (err) { toast(err.message, { type: 'error', timeout: 8000 }); }
+  };
+  drop.addEventListener('click', () => file.click());
+  drop.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); file.click(); } });
+  file.addEventListener('change', () => install(file.files[0]));
+  drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); install(e.dataTransfer.files[0]); });
+  append(ctx.root, card({ body: h('div', null, drop, file) }), listEl);
+  const load = () => asyncSection(listEl, () => GET('/plugins'), (list) => list.length ? h('div', { class: 'stack' }, list.map((pl) => pluginCard(pl, load))) : card({ body: empty({ iconName: 'layers', title: 'No plugins yet', text: 'Two examples ship in the examples/plugins folder of the source zip: Local SEO starter and New client onboarding.', compact: true }) }));
+  load();
+}
+
+function pluginCard(pl, reload) {
+  const toggle = switchEl(pl.enabled ? 'Enabled' : 'Disabled', pl.enabled);
+  toggle.input.addEventListener('change', async () => { await POST(`/plugins/${pl.id}/enable`, { enabled: toggle.input.checked }); reload(); });
+  const rm = btn('Remove', { size: 'xs', kind: 'ghost', iconName: 'trash', onClick: async () => { if (await confirmDialog(`Remove plugin “${pl.name}”?`)) { await DEL(`/plugins/${pl.id}`); reload(); } } });
+  const runOut = h('div');
+  const wfs = (pl.workflows || []).map((w) => {
+    const inputs = Object.entries(w.inputs || {}).map(([k, d]) => [k, d, input({ placeholder: d.description || k, value: d.default ?? '', 'aria-label': k })]);
+    const run = btn('Run', { size: 'xs', kind: 'primary', iconName: 'play', disabled: !pl.enabled });
+    run.addEventListener('click', () => runBusy(run, async () => {
+      const body = {}; inputs.forEach(([k, d, el]) => { if (el.value !== '') body[k] = d.type === 'integer' || d.type === 'number' ? Number(el.value) : el.value; });
+      const r = await POST(`/plugins/${pl.id}/run/${w.id}`, body);
+      mount(runOut, codeBlock(JSON.stringify(r.result, null, 2), { label: `${w.title} — result`, maxHeight: '360px' }));
+    }));
+    return h('div', { class: 'stack-sm', style: { padding: '10px 0', borderTop: '1px solid var(--border)' } },
+      h('div', { class: 'row' }, h('strong', null, w.title), h('code', { class: 'small' }, `plugin__${pl.id}__${w.id}`)), h('div', { class: 'small muted' }, w.description),
+      h('div', { class: 'row', style: { flexWrap: 'wrap' } }, inputs.map(([k, , el]) => h('label', { class: 'small' }, k, ' ', el)), run));
+  });
+  return card({ title: `${pl.name} ${pl.version}`, sub: `${pl.description}${pl.author ? ` · by ${pl.author}` : ''}`, actions: h('div', { class: 'row' }, ...(pl.permissions || []).map((p) => badge(p, p === 'write' ? 'warn' : 'neutral')), toggle, rm),
+    body: h('div', null, pl.agent_instructions ? h('details', null, h('summary', { class: 'small muted' }, 'Agent instructions'), h('div', { class: 'small', style: { whiteSpace: 'pre-wrap' } }, pl.agent_instructions)) : null,
+      (pl.playbooks || []).length ? h('div', { class: 'small muted' }, `Playbooks: ${pl.playbooks.map((p) => p.title).join(', ')}`) : null, ...wfs, runOut) });
 }

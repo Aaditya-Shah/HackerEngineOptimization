@@ -23,12 +23,13 @@ pub async fn handle(app: &App, msg: Value, notify: Option<Notify>) -> Option<Val
         "initialize" => {
             let v = negotiate(p["protocolVersion"].as_str());
             ok(id, json!({"protocolVersion": v, "capabilities": {"tools": {"listChanged": false}, "resources": {"subscribe": false, "listChanged": false}, "prompts": {"listChanged": false}, "logging": {}},
-                "serverInfo": {"name": "heo", "title": "HEO — HackerEngineOptimization", "version": crate::VERSION}, "instructions": INSTRUCTIONS}))
+                "serverInfo": {"name": "heo", "title": "HEO — HackerEngineOptimization", "version": crate::VERSION}, "instructions": format!("{INSTRUCTIONS}\n\nFor full operating instructions read the MCP prompt `heo_system` (or tool agent_playbook name=system) before starting.\n\n{}", crate::agent::RULES)}))
         }
         "ping" => ok(id, json!({})),
         "logging/setLevel" => ok(id, json!({})),
         "tools/list" => {
             let mut list = tools::mcp_list();
+            list.extend(app.plugin_tools());
             if let Ok(ext) = super::client::exposed_tools(app) {
                 for t in ext {
                     list.push(json!({"name": t["bridge_name"], "description": format!("[external MCP server {}] {}", t["server"].as_str().unwrap_or(""), t["description"].as_str().unwrap_or("")),
@@ -48,6 +49,14 @@ pub async fn handle(app: &App, msg: Value, notify: Option<Notify>) -> Option<Val
             let t0 = std::time::Instant::now();
             let res = if let Some(rest) = name.strip_prefix("ext__") {
                 super::client::call_bridged(app, rest, &args).await
+            } else if let Some(rest) = name.strip_prefix("plugin__") {
+                match rest.split_once("__") {
+                    Some((pid, wf)) => {
+                        let writes = app.plugin(pid).map(|p| p["permissions"].as_array().map(|a| a.iter().any(|x| x == "write")).unwrap_or(false)).unwrap_or(false);
+                        if writes && !app.config.read().mcp_allow_writes { Err(anyhow::anyhow!("HEO settings do not allow MCP clients to run tools that change data")) } else { app.run_workflow(pid, wf, &args).await }
+                    }
+                    None => Err(anyhow::anyhow!("unknown tool {name}")),
+                }
             } else {
                 tools::call(app, &name, &args, progress_fn.as_deref()).await
             };
@@ -64,6 +73,7 @@ pub async fn handle(app: &App, msg: Value, notify: Option<Notify>) -> Option<Val
         }
         "resources/list" => {
             let mut res = vec![json!({"uri":"heo://sites","name":"sites","title":"Sites","description":"All tracked websites","mimeType":"application/json"})];
+            for pb in app.playbooks() { res.push(json!({"uri": format!("heo://playbooks/{}", pb["name"].as_str().unwrap_or("")), "name": format!("playbook-{}", pb["name"].as_str().unwrap_or("").replace('/', "-")), "title": pb["title"], "description": pb["description"], "mimeType": "text/markdown"})); }
             for c in app.list_crawls(None).unwrap_or_default().into_iter().take(20) {
                 if c["status"] == "done" {
                     let cid = c["id"].as_i64().unwrap_or(0);
@@ -90,15 +100,30 @@ pub async fn handle(app: &App, msg: Value, notify: Option<Notify>) -> Option<Val
                 Err(e) => error(id, -32002, format!("resource not found: {e}")),
             }
         }
-        "prompts/list" => ok(id, json!({"prompts": [
-            {"name":"full_site_audit","title":"Full SEO + AEO + GEO audit","description":"Crawl a site, audit it and plan fixes","arguments":[{"name":"url","description":"Site URL","required":true}]},
-            {"name":"ai_visibility_plan","title":"AI visibility plan","description":"Set up prompts and measure how AI assistants mention a brand","arguments":[{"name":"site_id","required":true},{"name":"category","description":"Product category","required":true}]}]})),
+        "prompts/list" => {
+            let mut prompts = vec![
+            json!({"name":"full_site_audit","title":"Full SEO + AEO + GEO audit","description":"Crawl a site, audit it and plan fixes","arguments":[{"name":"url","description":"Site URL","required":true}]}),
+            json!({"name":"ai_visibility_plan","title":"AI visibility plan","description":"Set up prompts and measure how AI assistants mention a brand","arguments":[{"name":"site_id","required":true},{"name":"category","description":"Product category","required":true}]}),
+            json!({"name":"optimize_site","title":"Optimize a whole site end to end","description":"Run HEO's full optimization playbook on one site","arguments":[{"name":"site_id","required":true},{"name":"goal","description":"Business goal and target keywords","required":false}]})];
+            for pb in app.playbooks() { prompts.push(json!({"name": format!("heo_{}", pb["name"].as_str().unwrap_or("").replace('/', "__")), "title": pb["title"], "description": pb["description"], "arguments": []})); }
+            for p in app.enabled_plugins().unwrap_or_default() { for pr in p["prompts"].as_array().cloned().unwrap_or_default() {
+                prompts.push(json!({"name": format!("plugin__{}__{}", p["id"].as_str().unwrap_or(""), pr["name"].as_str().unwrap_or("")), "title": pr["title"], "description": pr["description"], "arguments": pr["arguments"].as_array().cloned().unwrap_or_default()})); } }
+            ok(id, json!({"prompts": prompts}))
+        }
         "prompts/get" => {
             let name = p["name"].as_str().unwrap_or("");
             let a = &p["arguments"];
             let text = match name {
                 "full_site_audit" => format!("Use HEO to audit {}. 1) seo_add_site if it is not tracked (seo_list_sites). 2) seo_crawl_website with max_pages 300. 3) seo_get_findings for critical and high issues. 4) aeo_audit_page and geo_audit_page on the home page. 5) seo_analyze_robots. Then write a prioritised fix plan: what to change, where, the example code from each finding, and how to verify. Do not claim rankings will change.", a["url"].as_str().unwrap_or("the site")),
                 "ai_visibility_plan" => format!("Use HEO for site {} in the category \"{}\". 1) geo_generate_prompts. 2) Pick 10-20 realistic prompts and save them with geo_add_prompts. 3) geo_list_providers and ask the user which providers to run. 4) geo_run_visibility_test with samples 2. 5) Summarise mention rate, citation rate, share of voice and which domains AI cites instead. Report only what the stored answers show.", a["site_id"], a["category"].as_str().unwrap_or("")),
+                "optimize_site" => format!("{}\n\n---\nTask: optimise site {} end to end. Goal: {}. Start with agent_site_snapshot and agent_optimization_plan, fill missing data you can collect, then work through the phases, checking in with me before anything that costs money, contacts anyone or changes the live site.", app.playbook("full_site_optimization").unwrap_or_default(), a["site_id"], a["goal"].as_str().unwrap_or("(ask me)")),
+                n if n.starts_with("heo_") => match app.playbook(&n[4..].replace("__", "/")) { Ok(t) => t, Err(e) => return Some(error(id, -32602, e.to_string())) },
+                n if n.starts_with("plugin__") => {
+                    let Some((pid, pn)) = n[8..].split_once("__") else { return Some(error(id, -32602, "unknown prompt")) };
+                    let pr = app.enabled_plugins().unwrap_or_default().into_iter().find(|p| p["id"] == pid).and_then(|p| p["prompts"].as_array().cloned().unwrap_or_default().into_iter().find(|x| x["name"] == pn));
+                    match pr { Some(pr) => { let mut t = pr["text"].as_str().unwrap_or("").to_string(); if let Some(o) = a.as_object() { for (k, v) in o { t = t.replace(&format!("{{{{{k}}}}}"), v.as_str().unwrap_or(&v.to_string())); } } t }
+                        None => return Some(error(id, -32602, format!("unknown prompt {n}"))) }
+                }
                 _ => return Some(error(id, -32602, format!("unknown prompt {name}"))),
             };
             ok(id, json!({"description": name, "messages": [{"role":"user","content":{"type":"text","text": text}}]}))
@@ -120,6 +145,8 @@ fn read_resource(app: &App, uri: &str) -> anyhow::Result<(String, String)> {
         ["crawls", id, "pages"] => j(app.pages(id.parse()?, 5000, 0, None)?),
         ["crawls", id, "report.md"] => { let (_, _, b) = app.report(id.parse()?, "md")?; ("text/markdown".into(), String::from_utf8_lossy(&b).to_string()) }
         ["visibility", id] => j(app.get_run(id.parse()?, true)?),
+        ["playbooks", name] => ("text/markdown".into(), app.playbook(name)?),
+        ["playbooks", pid, name] => ("text/markdown".into(), app.playbook(&format!("{pid}/{name}"))?),
         _ => anyhow::bail!("{uri}"),
     })
 }

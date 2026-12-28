@@ -135,7 +135,7 @@ impl App {
 
     /// AI writing tasks: brief, outline, draft, rewrite, metadata, faq. Saved as a content document with versions.
     pub async fn content_generate(&self, b: &Value) -> Result<Value> {
-        let kind = b["kind"].as_str().ok_or_else(|| bad("kind is required: brief, outline, draft, rewrite, metadata or faq"))?;
+        let kind = b["kind"].as_str().ok_or_else(|| bad("kind is required: brief, outline, draft, rewrite, metadata, faq, marketing_plan, press_release, pr_pitch, outreach_email, social_post or newsletter"))?;
         let pid = b["provider_id"].as_i64().ok_or_else(|| bad("pick an AI provider (add one under AI Providers)"))?;
         let provider = self.provider_cfg(pid)?;
         let site_id = b["site_id"].as_i64();
@@ -169,6 +169,20 @@ impl App {
                 ("You write search result titles and descriptions.".to_string(), format!("{ctx}\nGive 3 title options (under 60 characters) and 3 meta description options (120-155 characters){} for this page. Answer with JSON only: {{\"titles\":[...],\"descriptions\":[...]}}.\n\n{text}", if keyword.is_empty() { String::new() } else { format!(" that include \"{keyword}\" naturally") }), "Metadata".to_string()) }
             "faq" => { if source.is_empty() { return Err(bad("source_text is required")); }
                 ("You write FAQ sections that answer real questions directly.".to_string(), format!("Write 5-8 FAQs in Markdown (### question, then a 40-60 word answer) based only on the text below. Do not add facts that are not in the text.\n\nTEXT:\n{source}"), "FAQ".to_string()) }
+            "marketing_plan" => { let sid = site_id.ok_or_else(|| bad("site_id is required"))?;
+                let plan = self.optimization_plan(sid)?; let snap = self.site_snapshot(sid)?;
+                let acts: Vec<String> = plan["actions"].as_array().cloned().unwrap_or_default().iter().take(15).map(|a| format!("- [{}] {} (est. {}h)", a["area"].as_str().unwrap_or(""), a["title"].as_str().unwrap_or(""), a["effort_hours_estimate"])).collect();
+                ("You are a senior growth marketer who plans honest, sustainable SEO, AI-search and PR campaigns.".to_string(), format!("{ctx}\n{facts}\nMeasured data from HEO (do not invent other numbers):\n{}\nPrioritised actions:\n{}\n\nWrite a 90-day marketing plan in Markdown: goals with measurable targets (stated as targets, not promises), weekly timeline, content calendar, technical fixes, AI-assistant visibility work (ChatGPT, Gemini, Perplexity, Claude, Copilot, Google AI Overviews), digital PR and partnership ideas, social distribution, and how each item will be measured in HEO. {}\nNo spam, link buying, fake reviews or misleading tactics.", serde_json::to_string_pretty(&snap).unwrap_or_default().chars().take(6000).collect::<String>(), acts.join("\n"), instruction), "Marketing plan".to_string()) }
+            "press_release" => { if source.is_empty() && instruction.is_empty() { return Err(bad("describe the news in instruction or source_text")); }
+                ("You write factual, newsworthy press releases in AP style.".to_string(), format!("{ctx}\nWrite a press release (headline, sub-headline, dateline placeholder, 4-6 paragraphs, a quote placeholder marked [QUOTE: name, title], boilerplate, media contact placeholder). Use only the facts given; mark anything missing as [ADD].\n\nNEWS:\n{instruction}\n{source}"), "Press release".to_string()) }
+            "pr_pitch" => { if instruction.is_empty() && source.is_empty() { return Err(bad("say who the pitch is for and the angle in instruction")); }
+                ("You write short, personal, honest pitches to journalists and site editors.".to_string(), format!("{ctx}\n{facts}\nWrite a pitch email (subject line + under 150 words) for: {instruction}. Offer real value (data, expert comment, a useful resource). No flattery templates, no false urgency, no request for a paid or followed link. Leave the recipient's name as [NAME].\n{source}"), "PR pitch".to_string()) }
+            "outreach_email" => { if instruction.is_empty() && source.is_empty() { return Err(bad("describe the situation in instruction, e.g. 'they link to our old URL /pricing-2023'")); }
+                ("You write polite, brief outreach emails.".to_string(), format!("{ctx}\nWrite a short outreach email (subject + under 120 words) for this situation: {instruction}. Be specific, helpful and easy to say yes or no to. Leave the recipient as [NAME]. Do not offer payment for links.\n{source}"), "Outreach email".to_string()) }
+            "social_post" => { if source.is_empty() && instruction.is_empty() && keyword.is_empty() { return Err(bad("give source_text (e.g. an article) or an instruction")); }
+                ("You write engaging, non-spammy social posts.".to_string(), format!("{ctx}\nWrite 3 LinkedIn posts (100-200 words) and 3 X posts (under 270 characters) {}. Hooks in the first line, one clear idea each, no hashtag stuffing (max 3), no engagement bait.\n{}\n{source}", if keyword.is_empty() { String::new() } else { format!("about \"{keyword}\"") }, instruction), "Social posts".to_string()) }
+            "newsletter" => { if source.is_empty() && instruction.is_empty() { return Err(bad("give source_text or an instruction")); }
+                ("You write useful email newsletters people want to read.".to_string(), format!("{ctx}\nWrite a newsletter issue in Markdown: subject line options (3), preview text, a short intro, 2-4 sections, one clear call to action. {instruction}\n{source}\n{rules}"), "Newsletter".to_string()) }
             k => return Err(bad(format!("unknown kind {k}"))),
         };
         let a = crate::ai::ask(&provider, Some(&system), &prompt).await.map_err(|e| bad(e.to_string()))?;

@@ -69,6 +69,21 @@ CREATE TABLE cms_changes (id INTEGER PRIMARY KEY, site_id INTEGER NOT NULL REFER
   item_title TEXT NOT NULL DEFAULT '', item_url TEXT, field TEXT NOT NULL, before_value TEXT, after_value TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', proposed_by TEXT NOT NULL DEFAULT 'user',
   status TEXT NOT NULL DEFAULT 'proposed', error TEXT, created_at TEXT NOT NULL, published_at TEXT, rolled_back_at TEXT);
 "#,
+r#"
+CREATE TABLE clients (id INTEGER PRIMARY KEY, name TEXT NOT NULL, contact TEXT NOT NULL DEFAULT '', site_id INTEGER REFERENCES sites(id) ON DELETE SET NULL,
+  hourly_rate REAL NOT NULL DEFAULT 50, currency TEXT NOT NULL DEFAULT 'USD', status TEXT NOT NULL DEFAULT 'active', notes TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
+CREATE TABLE client_targets (id INTEGER PRIMARY KEY, client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE, keyword TEXT NOT NULL, target_position INTEGER NOT NULL DEFAULT 3,
+  engines TEXT NOT NULL DEFAULT '["google"]', baseline_position INTEGER, baseline_at TEXT, created_at TEXT NOT NULL, UNIQUE(client_id, keyword));
+CREATE TABLE change_requests (id INTEGER PRIMARY KEY, client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+  priority TEXT NOT NULL DEFAULT 'medium', status TEXT NOT NULL DEFAULT 'open', estimate_hours REAL, actual_hours REAL, source TEXT NOT NULL DEFAULT 'manual',
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, done_at TEXT);
+CREATE TABLE client_log (id INTEGER PRIMARY KEY, client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE, kind TEXT NOT NULL, text TEXT NOT NULL, data TEXT NOT NULL DEFAULT '{}', at TEXT NOT NULL);
+CREATE TABLE alerts (id INTEGER PRIMARY KEY, site_id INTEGER REFERENCES sites(id) ON DELETE CASCADE, kind TEXT NOT NULL, severity TEXT NOT NULL, message TEXT NOT NULL,
+  data TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, read_at TEXT);
+CREATE INDEX alerts_site ON alerts(site_id, created_at);
+CREATE TABLE plugins (id TEXT PRIMARY KEY, manifest TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0, installed_at TEXT NOT NULL, source TEXT NOT NULL DEFAULT '');
+CREATE TABLE plugin_runs (id INTEGER PRIMARY KEY, plugin_id TEXT NOT NULL, workflow TEXT NOT NULL, status TEXT NOT NULL, log TEXT NOT NULL DEFAULT '[]', result TEXT, started_at TEXT NOT NULL, finished_at TEXT);
+"#,
 ];
 
 impl Db {

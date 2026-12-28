@@ -98,8 +98,59 @@ enum Cmd {
     #[command(subcommand)] Backlinks(BlCmd),
     /// WordPress / Shopify publishing: propose, review, publish, roll back
     #[command(subcommand)] Cms(CmsCmd),
+    /// Agent layer: playbooks, setup for OpenCode/Claude, site snapshot, optimization plan
+    #[command(subcommand)] Agent(AgentCmd),
+    /// Client projects: targets, estimates, change requests, progress
+    #[command(subcommand)] Client(ClientCmd),
+    /// Alerts from rankings, health score, backlinks and AI visibility
+    #[command(subcommand)] Alerts(AlertCmd),
+    /// Plugins: install, enable, run workflows
+    #[command(subcommand)] Plugin(PluginCmd),
     /// Shell completions (bash, zsh, fish, powershell, elvish)
     Completions { shell: clap_complete::Shell },
+}
+
+#[derive(Subcommand)]
+enum AgentCmd {
+    Playbooks,
+    /// Print a playbook (system, full_site_optimization, ai_search, client_delivery, content_and_pr, publishing_safety)
+    Playbook { #[arg(default_value = "system")] name: String },
+    /// Print (or write with --dir) AGENTS.md and MCP config for OpenCode / Claude
+    Setup { #[arg(long)] dir: Option<std::path::PathBuf> },
+    Snapshot { #[arg(long)] site: i64 },
+    Plan { #[arg(long)] site: i64 },
+}
+#[derive(Subcommand)]
+enum ClientCmd {
+    Add { name: String, #[arg(long)] url: Option<String>, #[arg(long)] site: Option<i64>, #[arg(long)] rate: Option<f64>, #[arg(long)] currency: Option<String>, #[arg(long)] contact: Option<String> },
+    List,
+    Show { id: i64 },
+    /// Add target keywords
+    Targets { id: i64, keywords: Vec<String>, #[arg(long, default_value_t = 3)] position: i64 },
+    Estimate { id: i64, #[arg(long)] rate: Option<f64>, #[arg(long)] months: Option<i64>, #[arg(long)] monthly_hours: Option<f64> },
+    Opportunities { id: i64 },
+    Progress { id: i64 },
+    /// Save the HTML progress report
+    Report { id: i64, #[arg(short, long)] output: std::path::PathBuf },
+    /// Add a change request
+    Request { id: i64, title: String, #[arg(long, default_value = "")] description: String, #[arg(long, default_value = "medium")] priority: String, #[arg(long)] hours: Option<f64> },
+    /// Set a change request's status (open, in_progress, done, cancelled)
+    RequestStatus { request_id: i64, status: String, #[arg(long)] hours: Option<f64> },
+    /// Create change requests from the optimization plan
+    FromPlan { id: i64, #[arg(long, default_value_t = 10)] max: usize },
+}
+#[derive(Subcommand)]
+enum AlertCmd { Check { #[arg(long)] site: i64 }, List { #[arg(long)] site: Option<i64>, #[arg(long)] unread: bool } }
+#[derive(Subcommand)]
+enum PluginCmd {
+    /// Install from plugin.json or a .zip (installs disabled)
+    Install { file: std::path::PathBuf },
+    List,
+    Enable { id: String },
+    Disable { id: String },
+    Remove { id: String },
+    /// Run a workflow: heo plugin run local-seo audit-location --input url=https://...
+    Run { id: String, workflow: String, #[arg(long = "input")] inputs: Vec<String> },
 }
 
 #[derive(Subcommand)]
@@ -612,6 +663,71 @@ async fn run(cli: &Cli) -> Result<i32> {
             CmsCmd::Publish { id, yes, force } => { if !*yes { anyhow::bail!("publishing changes your live website; review `heo cms diff {id}` and run again with --yes"); } out(cli, &app.cms_publish(*id, *force).await?, |v| println!("Published change #{} at {}", v["id"], v["published_at"].as_str().unwrap_or(""))) }
             CmsCmd::Reject { id } => out(cli, &app.cms_reject(*id)?, |_| println!("Rejected change #{id}")),
             CmsCmd::Rollback { id, yes } => { if !*yes { anyhow::bail!("rollback writes the old value to your live website; run again with --yes"); } out(cli, &app.cms_rollback(*id).await?, |_| println!("Rolled back change #{id}")) }
+        },
+        Cmd::Agent(a) => match a {
+            AgentCmd::Playbooks => { let v = json!(app.playbooks()); out(cli, &v, |v| for p in v.as_array().unwrap() { println!("{:<28} {}", p["name"].as_str().unwrap_or(""), p["description"].as_str().unwrap_or("")); }); }
+            AgentCmd::Playbook { name } => { let t = app.playbook(name)?; out(cli, &json!({"name": name, "text": t}), |v| println!("{}", v["text"].as_str().unwrap_or(""))); }
+            AgentCmd::Setup { dir } => {
+                let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "heo".into());
+                let v = app.agent_setup(&exe)?;
+                if let Some(d) = dir {
+                    std::fs::create_dir_all(d)?;
+                    std::fs::write(d.join("AGENTS.md"), v["agents_md"].as_str().unwrap_or(""))?;
+                    let oc = d.join("opencode.json");
+                    if oc.exists() { eprintln!("{} exists; not overwritten. Add this to its \"mcp\" section:\n{}", oc.display(), serde_json::to_string_pretty(&v["opencode"]["mcp"]).unwrap_or_default()); }
+                    else { std::fs::write(&oc, serde_json::to_string_pretty(&v["opencode"]).unwrap_or_default())?; }
+                    out(cli, &json!({"written": d}), |_| println!("Wrote AGENTS.md and opencode.json to {}. Claude Code: {}", d.display(), v["claude_code"].as_str().unwrap_or("")));
+                } else { out(cli, &v, |v| { println!("# OpenCode (opencode.json)\n{}\n\n# Claude Desktop\n{}\n\n# Claude Code\n{}\n\nUse --dir to write AGENTS.md too.", serde_json::to_string_pretty(&v["opencode"]).unwrap_or_default(), serde_json::to_string_pretty(&v["claude_desktop"]).unwrap_or_default(), v["claude_code"].as_str().unwrap_or("")); }); }
+            }
+            AgentCmd::Snapshot { site } => out(cli, &app.site_snapshot(*site)?, |v| { println!("{}", serde_json::to_string_pretty(v).unwrap_or_default()); }),
+            AgentCmd::Plan { site } => out(cli, &app.optimization_plan(*site)?, |v| {
+                println!("Optimization plan · total effort ≈ {} h (estimate)", v["total_effort_hours_estimate"]);
+                for (i, a) in v["actions"].as_array().cloned().unwrap_or_default().iter().enumerate() { println!("{:>2}. [{:>3}] {:<12} {} (~{} h)", i + 1, a["priority"], a["area"].as_str().unwrap_or(""), a["title"].as_str().unwrap_or(""), a["effort_hours_estimate"]); }
+                println!("{}", v["note"].as_str().unwrap_or(""));
+            }),
+        },
+        Cmd::Client(c) => match c {
+            ClientCmd::Add { name, url, site, rate, currency, contact } => out(cli, &app.create_client(&json!({"name": name, "url": url, "site_id": site, "hourly_rate": rate, "currency": currency, "contact": contact}))?, |v| println!("Client #{} {} (site #{})", v["id"], v["name"].as_str().unwrap_or(""), v["site_id"])),
+            ClientCmd::List => { let v = json!(app.list_clients()?); out(cli, &v, |v| for c in v.as_array().unwrap() { println!("#{:<4} {:<30} {:<40} targets {} · open requests {}", c["id"], c["name"].as_str().unwrap_or(""), c["site_url"].as_str().unwrap_or(""), c["targets"], c["open_requests"]); }); }
+            ClientCmd::Show { id } => out(cli, &app.client(*id)?, |v| {
+                println!("{} · {} · {} {}/h", v["name"].as_str().unwrap_or(""), v["site_url"].as_str().unwrap_or(""), v["currency"].as_str().unwrap_or(""), v["hourly_rate"]);
+                for t in v["targets"].as_array().cloned().unwrap_or_default() { println!("  {:<40} start {:<4} now {:<4} target {}", t["keyword"].as_str().unwrap_or(""), t["baseline_position"], t["current_position"], t["target_position"]); }
+                for r in v["change_requests"].as_array().cloned().unwrap_or_default() { println!("  #{:<4} {:<11} {:<7} {}", r["id"], r["status"].as_str().unwrap_or(""), r["priority"].as_str().unwrap_or(""), r["title"].as_str().unwrap_or("")); }
+            }),
+            ClientCmd::Targets { id, keywords, position } => out(cli, &app.client_add_targets(&json!({"client_id": id, "keywords": keywords, "target_position": position}))?, |v| println!("Added {} targets", v["added"])),
+            ClientCmd::Estimate { id, rate, months, monthly_hours } => out(cli, &app.client_estimate(&json!({"client_id": id, "hourly_rate": rate, "months": months, "monthly_hours": monthly_hours}))?, |v| {
+                for l in v["lines"].as_array().cloned().unwrap_or_default() { println!("  {:<50} {:>6} h", l["item"].as_str().unwrap_or(""), l["hours"]); }
+                let c = v["currency"].as_str().unwrap_or("");
+                println!("One-off: {} h · {c} {} – {}", v["one_off"]["hours"], v["one_off"]["price_low"], v["one_off"]["price_high"]);
+                println!("Retainer: {} h/month · {c} {}/month for {} months", v["retainer"]["hours_per_month"], v["retainer"]["price_per_month"], v["retainer"]["months"]);
+                println!("{}", v["label"].as_str().unwrap_or(""));
+            }),
+            ClientCmd::Opportunities { id } => out(cli, &app.client_opportunities(*id)?, |v| { for i in v["items"].as_array().cloned().unwrap_or_default() { println!("  {:>3}  {:<40} now {:<4} target {}", i["opportunity_score"], i["keyword"].as_str().unwrap_or(""), i["current_position"], i["target_position"]); } println!("{}", v["label"].as_str().unwrap_or("")); }),
+            ClientCmd::Progress { id } => out(cli, &app.client_progress(*id)?, |v| println!("{}: {}/{} keywords improved, {}/{} at target, {} changes done", v["client"].as_str().unwrap_or(""), v["targets_improved"], v["targets_total"], v["targets_reached"], v["targets_total"], v["change_requests"]["done"])),
+            ClientCmd::Report { id, output } => { std::fs::write(output, app.client_report_html(*id)?)?; out(cli, &json!({"written": output}), |_| println!("Saved {}", output.display())); }
+            ClientCmd::Request { id, title, description, priority, hours } => out(cli, &app.add_change_request(&json!({"client_id": id, "title": title, "description": description, "priority": priority, "estimate_hours": hours}))?, |v| println!("Change request #{} added", v["id"])),
+            ClientCmd::RequestStatus { request_id, status, hours } => out(cli, &app.update_change_request(*request_id, &json!({"status": status, "actual_hours": hours}))?, |v| println!("#{} is now {}", v["id"], v["status"].as_str().unwrap_or(""))),
+            ClientCmd::FromPlan { id, max } => out(cli, &app.change_requests_from_plan(*id, *max)?, |v| println!("Created {} change requests from the plan", v["created"])),
+        },
+        Cmd::Alerts(a) => match a {
+            AlertCmd::Check { site } => out(cli, &app.check_alerts(*site)?, |v| { let n = v["new_alerts"].as_array().cloned().unwrap_or_default(); println!("{} new alerts", n.len()); for a in n { println!("  [{}] {}", a["severity"].as_str().unwrap_or(""), a["message"].as_str().unwrap_or("")); } }),
+            AlertCmd::List { site, unread } => { let v = json!(app.list_alerts(*site, *unread)?); out(cli, &v, |v| for a in v.as_array().unwrap() { println!("{} [{}] {} — {}", a["created_at"].as_str().unwrap_or(""), a["severity"].as_str().unwrap_or(""), a["site_name"].as_str().unwrap_or(""), a["message"].as_str().unwrap_or("")); }); }
+        },
+        Cmd::Plugin(p) => match p {
+            PluginCmd::Install { file } => {
+                let bytes = std::fs::read(file)?;
+                let b = if file.extension().map(|e| e.eq_ignore_ascii_case("zip")).unwrap_or(false) { use base64::Engine; json!({"zip_base64": base64::engine::general_purpose::STANDARD.encode(&bytes), "source": "cli"}) } else { json!({"manifest": String::from_utf8_lossy(&bytes), "source": "cli"}) };
+                out(cli, &app.install_plugin(&b)?, |v| { println!("Installed {} {} (disabled). Enable with: heo plugin enable {}", v["name"].as_str().unwrap_or(""), v["version"].as_str().unwrap_or(""), v["id"].as_str().unwrap_or("")); for w in v["warnings"].as_array().cloned().unwrap_or_default() { println!("  ! {}", w.as_str().unwrap_or("")); } })
+            }
+            PluginCmd::List => { let v = json!(app.list_plugins()?); out(cli, &v, |v| for p in v.as_array().unwrap() { println!("{:<24} {:<8} {:<9} {}", p["id"].as_str().unwrap_or(""), p["version"].as_str().unwrap_or(""), if p["enabled"] == true { "enabled" } else { "disabled" }, p["description"].as_str().unwrap_or("")); }); }
+            PluginCmd::Enable { id } => out(cli, &app.set_plugin_enabled(id, true).await?, |_| println!("Enabled {id}")),
+            PluginCmd::Disable { id } => out(cli, &app.set_plugin_enabled(id, false).await?, |_| println!("Disabled {id}")),
+            PluginCmd::Remove { id } => out(cli, &app.uninstall_plugin(id).await?, |_| println!("Removed {id}")),
+            PluginCmd::Run { id, workflow, inputs } => {
+                let mut m = serde_json::Map::new();
+                for kv in inputs { let (k, v) = kv.split_once('=').ok_or_else(|| anyhow::anyhow!("--input must be key=value"))?; m.insert(k.into(), serde_json::from_str(v).unwrap_or(json!(v))); }
+                out(cli, &app.run_workflow(id, workflow, &Value::Object(m)).await?, |v| println!("{}", serde_json::to_string_pretty(&v["result"]).unwrap_or_default()))
+            }
         },
         Cmd::Automation(a) => match a {
             AutoCmd::Add { site, name, steps, every_hours, providers } => out(cli, &app.create_automation(&json!({"site_id": site, "name": name, "steps": steps, "every_hours": every_hours, "provider_ids": providers}))?, |v| println!("Automation #{} created; next run {} (runs while `heo serve` or `heo app` is open)", v["id"], v["next_run_at"].as_str().unwrap_or(""))),

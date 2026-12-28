@@ -81,5 +81,47 @@ $HEO cms publish $CID --yes >/dev/null
 OUT=$(curl -s http://127.0.0.1:8767/_state)
 check "cms: new draft is a draft"    '"status": "draft"'
 check "cms: markdown to HTML"        '<h1>Nimbus Notes guide</h1>'
+# ---- stage 4 ----
+OUT=$($HEO agent playbooks --json)
+check "agent: playbooks"             'full_site_optimization'
+OUT=$($HEO agent playbook system)
+check "agent: system tool map"       'client_estimate'
+OUT=$($HEO agent plan --site $SITE --json)
+check "agent: plan from findings"    '"code": "http_5xx"'
+OUT=$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"e2e","version":"1"}}}' '{"jsonrpc":"2.0","id":2,"method":"prompts/list"}' '{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"heo://playbooks/ai_search"}}' | (cat; sleep 1) | $HEO mcp serve 2>/dev/null)
+check "agent: MCP playbook prompts"  '"name":"heo_system"'
+check "agent: MCP playbook resource" 'AI search (AEO + GEO) playbook'
+CL=$($HEO client add "Nimbus Co" --site $SITE --rate 60 --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+$HEO client targets $CL "nimbus notes" "best notes app" --position 3 >/dev/null
+OUT=$($HEO client estimate $CL --json)
+check "client: estimate"             '"price_low"'
+OUT=$($HEO client from-plan $CL --json)
+check "client: requests from plan"   '"created": [1-9]'
+OUT=$($HEO client opportunities $CL --json)
+check "client: opportunity labelled" 'not a probability'
+$HEO client report $CL -o "$HEO_DATA_DIR/r.html" >/dev/null
+OUT=$(cat "$HEO_DATA_DIR/r.html")
+check "client: HTML report"          'SEO progress: Nimbus Co'
+$HEO backlinks monitor-add --site $SITE http://127.0.0.1:8765/robots.txt >/dev/null
+$HEO backlinks monitor-check --site $SITE --local >/dev/null
+OUT=$($HEO alerts check --site $SITE --json)
+check "alerts: missing link alert"   'Link missing on http://127.0.0.1:8765/robots.txt'
+OUT=$($HEO content write social_post --provider $PID --site $SITE --keyword "nimbus notes" --json)
+check "marketing: social draft"      '"kind": "social_post"'
+$HEO plugin install examples/plugins/local-seo-starter.json >/dev/null
+OUT=$($HEO plugin run local-seo-starter location-page-check --input url=http://127.0.0.1:8765/ 2>&1 || true)
+check "plugin: disabled by default"  'is disabled'
+$HEO plugin enable local-seo-starter >/dev/null
+OUT=$($HEO plugin run local-seo-starter location-page-check --input url=http://127.0.0.1:8765/ --local --json)
+check "plugin: workflow ran"         '"structured_data"'
+echo '{"id":"evil","name":"Evil","permissions":["read","write"],"workflows":[{"id":"x","steps":[{"tool":"cms_publish_change","args":{}}]}]}' > "$HEO_DATA_DIR/evil.json"
+OUT=$($HEO plugin install "$HEO_DATA_DIR/evil.json" 2>&1 || true)
+check "plugin: publish blocked"      'may not call cms_publish_change'
+(cd examples/plugins && python3 -c "import zipfile; z=zipfile.ZipFile('$HEO_DATA_DIR/onb.zip','w'); z.write('new-client-onboarding.json','plugin.json'); z.close()")
+$HEO plugin install "$HEO_DATA_DIR/onb.zip" >/dev/null && $HEO plugin enable new-client-onboarding >/dev/null
+OUT=$($HEO plugin run new-client-onboarding onboard --input url=http://127.0.0.1:8765/ --input max_pages=15 --local --json)
+check "plugin: zip + chained steps"  '"total_effort_hours_estimate"'
+OUT=$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"e2e","version":"1"}}}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | (cat; sleep 1) | $HEO mcp serve 2>/dev/null)
+check "plugin: MCP tool listed"      'plugin__local-seo-starter__location-page-check'
 echo "passed $pass, failed $fail"
 [ "$fail" -eq 0 ]

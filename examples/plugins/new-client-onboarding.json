@@ -1,0 +1,24 @@
+{
+  "id": "new-client-onboarding",
+  "name": "New client onboarding",
+  "version": "1.0.0",
+  "description": "Adds a site, crawls it, checks AI crawler access and returns the optimization plan in one step.",
+  "author": "HEO examples",
+  "permissions": ["read", "write"],
+  "agent_instructions": "Use plugin__new-client-onboarding__onboard when the user gives you a new website. Then show them the plan, ask which actions they accept, and create a client with client_create and client_requests_from_plan.",
+  "workflows": [
+    { "id": "onboard", "title": "Onboard a website", "description": "seo_add_site → seo_crawl_website → seo_analyze_robots → agent_optimization_plan.",
+      "inputs": {
+        "url": { "type": "string", "description": "Website URL", "required": true },
+        "brand": { "type": "string", "description": "Brand name" },
+        "max_pages": { "type": "integer", "description": "Pages to crawl", "default": 200 }
+      },
+      "steps": [
+        { "tool": "seo_add_site", "args": { "url": "{{inputs.url}}", "brand": "{{inputs.brand}}" }, "save_as": "site" },
+        { "tool": "seo_crawl_website", "args": { "site_id": "{{steps.site.id}}", "max_pages": "{{inputs.max_pages}}" }, "save_as": "crawl" },
+        { "tool": "seo_analyze_robots", "args": { "url": "{{inputs.url}}" }, "save_as": "ai_access", "continue_on_error": true },
+        { "tool": "agent_optimization_plan", "args": { "site_id": "{{steps.site.id}}" }, "save_as": "plan" }
+      ],
+      "output": { "site_id": "{{steps.site.id}}", "crawl": "{{steps.crawl}}", "ai_access": "{{steps.ai_access}}", "plan": "{{steps.plan}}" } }
+  ]
+}

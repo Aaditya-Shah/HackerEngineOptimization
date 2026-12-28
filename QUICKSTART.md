@@ -20,7 +20,10 @@
    - WordPress: Users → Profile → Application Passwords → add one named "HEO". Use an Editor account where you can.
    - Shopify: Settings → Apps → Develop apps → create an app with product and content read/write scopes → install → copy the Admin API access token.
    - Publishing → Connect → open an item → propose a change → Changes → review the diff → Publish. Roll back from the same screen.
-12. **Automate**: Automations → steps + "every N hours". They run while HEO is open (`heo app` or `heo serve`).
+12. **Drive HEO from your own agent** (Agent Hub): copy the OpenCode / Claude snippet, or run `heo agent setup --dir your-project` to write AGENTS.md + opencode.json. Then ask your agent e.g. "use the optimize_site prompt for site 1". It reads the playbooks, the snapshot and the plan, and asks you before anything that costs money, contacts people or changes the live site.
+13. **Clients**: add a client and their keywords, press Estimate for an effort and price range, create change requests from the plan, download the progress report.
+14. **Plugins**: drag a plugin.json or .zip onto Plugins, read what it does, enable it. Examples: `examples/plugins`.
+15. **Automate**: Automations → steps + "every N hours". They run while HEO is open (`heo app` or `heo serve`).
 
 Data lives in your OS data folder under `HEO` (Windows: `%APPDATA%\HEO`), or `--data-dir` / `HEO_DATA_DIR`.
 Local dev sites (localhost, 192.168.x.x) are blocked by default; enable "allow private" in Settings, per crawl, or use `--local` on the CLI.

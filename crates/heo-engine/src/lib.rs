@@ -30,6 +30,10 @@ pub mod xlsx;
 pub mod content;
 pub mod backlinks;
 pub mod cms;
+pub mod agent;
+pub mod clients;
+pub mod plugins;
+pub mod alerts;
 
 pub use app::App;
 

@@ -1,0 +1,27 @@
+{
+  "id": "local-seo-starter",
+  "name": "Local SEO starter",
+  "version": "1.0.0",
+  "description": "Checks a location page for local SEO basics and teaches your agent the local SEO playbook.",
+  "author": "HEO examples",
+  "permissions": ["read"],
+  "agent_instructions": "For businesses with physical locations: keep name, address and phone identical on the site, Google Business Profile and directories; give each location its own page with LocalBusiness JSON-LD (generate with content_generate_structured_data type LocalBusiness); embed a map and opening hours; ask real customers for reviews on real platforms and never write or buy reviews.",
+  "playbooks": [
+    { "name": "local_seo", "title": "Local SEO", "description": "Location pages, LocalBusiness schema, NAP consistency and reviews.",
+      "body": "# Local SEO playbook\n1. List every location with its exact name, address, phone and hours (ask the owner).\n2. Run plugin__local-seo-starter__location-page-check on each location page.\n3. Fix missing LocalBusiness JSON-LD, title/H1 with city and service, and thin content.\n4. Track '<service> <city>' keywords with seo_track_rankings (location set to the city).\n5. Google Business Profile, citations and reviews are managed by the owner in those services; HEO drafts posts and replies only." }
+  ],
+  "prompts": [
+    { "name": "location_audit", "title": "Audit a location page", "description": "Run the local checks on one URL", "arguments": [{ "name": "url", "required": true }],
+      "text": "Run plugin__local-seo-starter__location-page-check with url={{url}} and explain the local SEO fixes in priority order." }
+  ],
+  "workflows": [
+    { "id": "location-page-check", "title": "Location page check", "description": "SEO audit, GEO readiness and structured-data validation of one location page.",
+      "inputs": { "url": { "type": "string", "description": "Location page URL", "required": true } },
+      "steps": [
+        { "tool": "seo_audit_page", "args": { "url": "{{inputs.url}}" }, "save_as": "seo" },
+        { "tool": "geo_audit_page", "args": { "url": "{{inputs.url}}" }, "save_as": "geo" },
+        { "tool": "seo_analyze_schema", "args": { "url": "{{inputs.url}}" }, "save_as": "schema", "continue_on_error": true }
+      ],
+      "output": { "url": "{{inputs.url}}", "seo": "{{steps.seo}}", "geo": "{{steps.geo}}", "structured_data": "{{steps.schema}}" } }
+  ]
+}

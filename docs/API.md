@@ -137,3 +137,24 @@ Kinds: `crawl_progress {crawl_id, pages_done, queued, errors, status}`, `crawl_d
 | POST | /api/cms/changes/{id}/reject | | |
 | POST | /api/cms/changes/{id}/publish | `{confirm: true, force?}` | Refuses a stale change unless `force` |
 | POST | /api/cms/changes/{id}/rollback | `{confirm: true}` | |
+
+## Stage 4 additions (0.4.0)
+| Method | Path | Notes |
+|---|---|---|
+| GET | /api/agent/playbooks, /api/agent/playbooks/{name} | Plugin playbooks use `plugin~name` |
+| GET | /api/agent/setup | AGENTS.md text and MCP config snippets |
+| GET | /api/agent/snapshot?site_id=, /api/agent/plan?site_id= | |
+| GET/POST | /api/clients | `{name, url? \| site_id?, contact?, hourly_rate?, currency?, notes?}` |
+| GET/PUT/DELETE | /api/clients/{id} | |
+| POST | /api/clients/{id}/targets | `{keywords[], target_position?, engines?[]}` |
+| DELETE | /api/clients/targets/{id} | |
+| POST | /api/clients/{id}/estimate | `{hourly_rate?, months?, monthly_hours?}` |
+| GET | /api/clients/{id}/opportunities, /progress, /report.html | |
+| POST | /api/clients/{id}/requests, /requests-from-plan | |
+| PUT/DELETE | /api/requests/{id} | `{status: open\|in_progress\|done\|cancelled, actual_hours?, ...}` |
+| GET | /api/alerts?site_id=&unread=1 | |
+| POST | /api/alerts/check `{site_id}`, /api/alerts/read `{ids?}` | |
+| GET/POST | /api/plugins | POST `{manifest}` (object or JSON text) or `{zip_base64}`; installs disabled |
+| GET/DELETE | /api/plugins/{id} | |
+| POST | /api/plugins/{id}/enable `{enabled}`, /api/plugins/{id}/run/{workflow} `{inputs…}` | |
+| GET | /api/plugins/{id}/runs | |

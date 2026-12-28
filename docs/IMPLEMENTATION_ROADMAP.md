@@ -52,9 +52,20 @@ Legend: ✅ works and tested · 🧪 works, tested only against local test serve
 | MCP: 15 new tools; publishing over MCP off by default (setting + confirm=true) | ✅ | Refusal tested |
 | Screens: Content Studio, Backlinks, Publishing; CLI `heo content`, `heo backlinks`, `heo cms` | 🧪 / ✅ | API calls verified; screens not yet seen in a real window |
 
-## Stage 4 (next)
-- ⏳ Rank alerts, crawl pause/resume, scheduled report delivery
-- ⏳ More CMS connectors (Webflow, Ghost), brand-mention monitoring
+## Stage 4 (0.4.0, delivered)
+| Feature | Status | Notes |
+|---|---|---|
+| Agent playbooks as MCP prompts/resources + tools; AGENTS.md / OpenCode / Claude setup | ✅ | Tested over MCP stdio |
+| Site snapshot and prioritised optimization plan from stored data | ✅ | Tested on the planted-issue site |
+| Clients: targets + baselines, estimator, change requests (manual / from plan), opportunity scores, progress, HTML report | ✅ | Prices are estimates from HEO's effort table; adjust before sending |
+| Marketing & PR drafts (marketing plan, press release, PR pitch, outreach, social, newsletter) | ✅ / 🔌 | Tested with the fake AI endpoint; real output depends on your provider |
+| Alerts (ranks, health, new issues, backlinks, monitored links, AI visibility) + automation steps | ✅ | Missing-link alert tested; rank/visibility alerts need two real measurements |
+| Plugin system: manifest/zip import, permissions, workflows as MCP tools, playbooks, prompts, optional MCP server | ✅ | Two example plugins tested; publish/delete blocked |
+| Screens: Agent Hub, Clients, Alerts, Plugins (drag and drop) | 🧪 | API calls verified; screens not yet seen in a real window |
+
+## Stage 5 (next)
+- ⏳ Crawl pause/resume, email/webhook report delivery, brand-mention monitoring
+- ⏳ More CMS connectors (Webflow, Ghost)
 - ⏳ Local SEO (NAP consistency, LocalBusiness generator per location, review APIs)
 - ⏳ Visual workflow builder, webhooks, approval gates, notifications
 - ⏳ Plugin SDK with permission manifests (WASM sandbox)

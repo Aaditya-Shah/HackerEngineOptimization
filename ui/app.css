@@ -674,3 +674,6 @@ dialog.palette[open] { animation: pop 160ms var(--ease); }
 pre.diff { font-family: var(--mono); font-size: 12px; line-height: 1.5; max-height: 420px; overflow: auto; padding: 10px 12px; border-radius: 10px; background: var(--surface-2, rgba(127,127,127,.08)); white-space: pre-wrap; word-break: break-word; margin: 0; }
 pre.diff .add { background: rgba(52, 199, 89, .16); }
 pre.diff .del { background: rgba(255, 69, 58, .16); text-decoration: line-through; text-decoration-color: rgba(255, 69, 58, .5); }
+/* stage 4: plugin drop zone */
+.dropzone { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 28px; border: 2px dashed var(--border); border-radius: 14px; cursor: pointer; text-align: center; transition: background .15s, border-color .15s; }
+.dropzone:hover, .dropzone:focus-visible, .dropzone.over { border-color: var(--accent, #0a84ff); background: var(--surface-2); outline: none; }

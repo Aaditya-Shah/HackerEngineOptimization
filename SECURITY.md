@@ -8,3 +8,8 @@ Built-in protections: token-authenticated API and MCP HTTP, loopback binding by 
 - CMS credentials (WordPress application passwords, Shopify Admin API tokens) are sealed in the vault and never returned by the API, the CLI or MCP.
 - Every change is stored as a proposal with its before value. Publishing re-reads the live value and refuses if it changed since the proposal; rollback writes the stored before value back.
 - The REST publish and rollback routes require `{"confirm": true}`; the CLI requires `--yes`; MCP publishing is off until the user enables it in Settings and then needs `confirm=true` per call.
+
+## Plugins (0.4)
+- A plugin is data (a JSON manifest), not code. HEO runs no plugin code; workflows can only call HEO's own tools.
+- Plugins install disabled. Tools that change data need the plugin's `write` permission; `cms_publish_change`, `cms_rollback_change` and `seo_delete_site` are refused for every plugin.
+- A plugin's optional external MCP server is registered only when you enable the plugin and is not exposed to agents until you turn on Expose in MCP Hub. Treat external servers like any program you install.

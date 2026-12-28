@@ -3,7 +3,7 @@ use crate::app::{bad, not_found, App};
 use anyhow::Result;
 use serde_json::{json, Value};
 
-pub const STEPS: &[&str] = &["crawl", "audit_report", "llms", "ai_access", "visibility", "rank_check", "cwv", "keyword_data", "backlinks", "link_monitor"];
+pub const STEPS: &[&str] = &["crawl", "audit_report", "llms", "ai_access", "visibility", "rank_check", "cwv", "keyword_data", "backlinks", "link_monitor", "alerts", "client_report"];
 
 fn next_at(hours: i64) -> String { (chrono::Utc::now() + chrono::Duration::hours(hours.max(1))).to_rfc3339_opts(chrono::SecondsFormat::Secs, true) }
 
@@ -98,6 +98,17 @@ async fn execute(app: App, id: i64, run_id: i64) {
                 }
                 "keyword_data" => { let v = app.keyword_data(&json!({"site_id": site_id})).await?; Ok(format!("Updated volume/CPC for {} keywords", v["updated"])) }
                 "backlinks" => { let v = app.backlinks_refresh(&json!({"site_id": site_id})).await?; Ok(format!("Saved {} backlinks; new {}, lost {}", v["items_saved"], v["new_since_last"], v["lost_since_last"])) }
+                "alerts" => { let v = app.check_alerts(site_id)?; let n = v["new_alerts"].as_array().map(|a| a.len()).unwrap_or(0); Ok(format!("{n} new alerts")) }
+                "client_report" => {
+                    let dir = app.data_dir.join("reports"); std::fs::create_dir_all(&dir)?;
+                    let mut n = 0;
+                    for c in app.list_clients()?.into_iter().filter(|c| c["site_id"].as_i64() == Some(site_id)) {
+                        let id = c["id"].as_i64().unwrap_or(0);
+                        let f = dir.join(format!("client-{id}-{}.html", chrono::Utc::now().format("%Y%m%d-%H%M")));
+                        std::fs::write(&f, app.client_report_html(id)?)?; n += 1;
+                    }
+                    Ok(format!("Saved {n} client progress reports to {}", dir.display()))
+                }
                 "link_monitor" => { let v = app.link_monitor_check(site_id).await?; Ok(format!("Monitored links: {} live, {} missing, {} errors", v["live"], v["missing"], v["errors"])) }
                 other => Err(anyhow::anyhow!("unknown step {other}")),
             }
